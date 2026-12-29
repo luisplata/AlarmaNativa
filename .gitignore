@@ -1,0 +1,18 @@
+# Gradle
+.gradle/
+build/
+.kotlin/
+
+# Local configuration (SDK path)
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# Agent tooling
+.atl/
+
+# OS
+.DS_Store
