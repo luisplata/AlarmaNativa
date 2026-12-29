@@ -1,6 +1,14 @@
 import { live, PENDING, type Link } from '../lib/links';
 
-export type LinkKey = 'repo' | 'issues' | 'actions' | 'releases' | 'playStore' | 'privacy';
+export type LinkKey =
+  | 'repo'
+  | 'issues'
+  | 'actions'
+  | 'releases'
+  | 'playStore'
+  | 'privacy'
+  | 'funciones'
+  | 'descargas';
 
 export interface SiteConfig {
   name: string;
@@ -32,5 +40,7 @@ export const site: SiteConfig = {
     releases: PENDING,
     playStore: PENDING,
     privacy: live('/privacidad/'),
+    funciones: live('/funciones/'),
+    descargas: live('/descargas/'),
   },
 };

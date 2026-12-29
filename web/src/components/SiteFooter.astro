@@ -1,0 +1,20 @@
+---
+import ActionLink from './ActionLink.astro';
+import { site } from '../consts/site';
+---
+
+<footer class="site-footer shell">
+  <nav aria-label="Enlaces del proyecto">
+    <ActionLink link={site.links.repo} label="Repo" />
+    <ActionLink link={site.links.issues} label="Issues" />
+    <ActionLink link={site.links.actions} label="Actions" />
+  </nav>
+  <p translate="no">Android 8.0 o superior · {site.androidPackage}</p>
+</footer>
+
+<style>
+  .shell { width: min(100% - 2rem, var(--page)); margin-inline: auto; }
+  .site-footer { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; justify-content: space-between; padding-block: var(--space-3); border-top: 1px solid var(--line); color: var(--muted); font-size: 0.875rem; }
+  .site-footer nav { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  .site-footer p { margin: 0; font-family: var(--font-mono); }
+</style>
