@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    name: Build and publish signed AAB
+    name: Build and publish signed AAB and APK
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -68,14 +68,14 @@ jobs:
           chmod 600 "$RUNNER_TEMP/upload.jks"
           echo "Upload keystore decoded to $RUNNER_TEMP/upload.jks"
 
-      - name: Run tests and build signed release bundle
+      - name: Run tests and build signed release bundle and APK
         shell: bash
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew test bundleRelease --console=plain
+        run: ./gradlew test bundleRelease assembleRelease --console=plain
 
       - name: Verify signature and bundle metadata
         id: verify
@@ -83,8 +83,13 @@ jobs:
         run: |
           set -euo pipefail
           AAB="app/build/outputs/bundle/release/app-release.aab"
+          APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$AAB" ]; then
             echo "::error::release bundle not found at $AAB"
+            exit 1
+          fi
+          if [ ! -f "$APK" ]; then
+            echo "::error::release APK not found at $APK"
             exit 1
           fi
 
@@ -127,14 +132,85 @@ jobs:
             exit 1
           fi
 
+          find_build_tools_tool() {
+            local tool="$1" found=""
+            for dir in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk; do
+              if [ -z "$found" ] && [ -n "$dir" ] && [ -d "$dir/build-tools" ]; then
+                found="$(find "$dir/build-tools" -maxdepth 2 -type f -name "$tool" 2>/dev/null | sort -V | tail -n 1 || true)"
+              fi
+            done
+            if [ -z "$found" ]; then
+              return 1
+            fi
+            chmod +x "$found"
+            printf '%s\n' "$found"
+          }
+
+          echo "== apksigner verify =="
+          APKSIGNER="$(find_build_tools_tool apksigner || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ANDROID_HOME/ANDROID_SDK_ROOT build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          grep -q "CN=AlarmaNativa Upload" "$RUNNER_TEMP/apksigner.txt" || {
+            echo "::error::APK is not signed with the AlarmaNativa Upload certificate"
+            exit 1
+          }
+
+          echo "== aapt2 dump badging =="
+          AAPT2="$(find_build_tools_tool aapt2 || true)"
+          if [ -z "$AAPT2" ]; then
+            echo "::error::aapt2 not found under ANDROID_HOME/ANDROID_SDK_ROOT build-tools"
+            exit 1
+          fi
+          "$AAPT2" dump badging "$APK" > "$RUNNER_TEMP/aapt2.txt"
+          grep "^package:" "$RUNNER_TEMP/aapt2.txt"
+          APK_PACKAGE="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/aapt2.txt")"
+          APK_VERSION_CODE="$(sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/aapt2.txt")"
+          APK_VERSION_NAME="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/aapt2.txt")"
+          echo "apk package=$APK_PACKAGE versionCode=$APK_VERSION_CODE versionName=$APK_VERSION_NAME"
+          if [ "$APK_PACKAGE" != "$PACKAGE" ]; then
+            echo "::error::APK package '$APK_PACKAGE' does not match AAB package '$PACKAGE'"
+            exit 1
+          fi
+          if [ "$APK_VERSION_CODE" != "$VERSION_CODE" ] || [ "$APK_VERSION_NAME" != "$VERSION_NAME" ]; then
+            echo "::error::APK version ($APK_VERSION_CODE/$APK_VERSION_NAME) does not match AAB version ($VERSION_CODE/$VERSION_NAME)"
+            exit 1
+          fi
+
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+
+      # Verification already ran on the real Gradle outputs. Only the published
+      # copies get branded names: AlarmaNativa-v<versionName>.aab / .apk.
+      - name: Stage release assets with branded names
+        id: stage
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.verify.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          DIST="$RUNNER_TEMP/release-assets"
+          rm -rf "$DIST"
+          mkdir -p "$DIST"
+          cp "app/build/outputs/bundle/release/app-release.aab" "$DIST/AlarmaNativa-v${VERSION_NAME}.aab"
+          cp "app/build/outputs/apk/release/app-release.apk" "$DIST/AlarmaNativa-v${VERSION_NAME}.apk"
+          ls -l "$DIST"
 
       - name: Upload release AAB artifact
         uses: actions/upload-artifact@v7.0.2
         with:
           name: alarma-nativa-release-aab
-          path: app/build/outputs/bundle/release/app-release.aab
+          path: ${{ runner.temp }}/release-assets/AlarmaNativa-v${{ steps.verify.outputs.version_name }}.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: alarma-nativa-release-apk
+          path: ${{ runner.temp }}/release-assets/AlarmaNativa-v${{ steps.verify.outputs.version_name }}.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -145,7 +221,9 @@ jobs:
           VERSION_NAME: ${{ steps.verify.outputs.version_name }}
         run: |
           set -euo pipefail
-          AAB="app/build/outputs/bundle/release/app-release.aab"
+          DIST="$RUNNER_TEMP/release-assets"
+          AAB="$DIST/AlarmaNativa-v${VERSION_NAME}.aab"
+          APK="$DIST/AlarmaNativa-v${VERSION_NAME}.apk"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             TAG="$GITHUB_REF_NAME"
           else
@@ -153,12 +231,12 @@ jobs:
           fi
           echo "Release tag: $TAG"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$AAB" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "$AAB" "$APK" --clobber --repo "$GITHUB_REPOSITORY"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            gh release create "$TAG" "$AAB" --verify-tag \
+            gh release create "$TAG" "$AAB" "$APK" --verify-tag \
               --title "AlarmaNativa $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$AAB" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "$AAB" "$APK" --target "$GITHUB_SHA" \
               --title "AlarmaNativa $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
           fi
 
@@ -167,4 +245,6 @@ jobs:
         shell: bash
         run: |
           rm -f "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/bundletool.jar" \
-            "$RUNNER_TEMP/jarsigner.txt" "$RUNNER_TEMP/cert.txt"
+            "$RUNNER_TEMP/jarsigner.txt" "$RUNNER_TEMP/cert.txt" \
+            "$RUNNER_TEMP/apksigner.txt" "$RUNNER_TEMP/aapt2.txt"
+          rm -rf "$RUNNER_TEMP/release-assets"
