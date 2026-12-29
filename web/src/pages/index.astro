@@ -1,28 +1,89 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ActionLink from '../components/ActionLink.astro';
+import FeatureList from '../components/FeatureList.astro';
+import HeroClock from '../components/HeroClock.astro';
 import { site } from '../consts/site';
+import { live, resolveHref } from '../lib/links';
+import { getLatestRelease } from '../lib/releases';
+
+const latest = await getLatestRelease();
+const apkUrl = latest?.data.apkUrl;
+// The primary CTA follows the real state: an APK from releases.json first, then the store;
+// while neither exists the pending label renders as plain text (no href).
+const primaryLink = apkUrl ? live(apkUrl) : site.links.playStore;
+const primaryLabel = apkUrl ? 'Descargar la app' : 'Abrir en Google Play';
+const allFeaturesHref = resolveHref(site.links.funciones);
+const releaseDate = latest
+  ? new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZone: 'UTC' }).format(latest.data.date)
+  : undefined;
 ---
 
 <BaseLayout>
-  <section class="intro" aria-labelledby="intro-title">
-    <h1 id="intro-title">{site.tagline}</h1>
-    <p class="lead">{site.description}</p>
-    <ActionLink
-      link={site.links.playStore}
-      label="Abrir en Google Play"
-      pendingLabel="Próximamente en Google Play"
-      class="cta"
-    />
-    <p class="source">
-      El código está en <ActionLink link={site.links.repo} label="GitHub" />
+  <section class="hero" aria-labelledby="hero-title">
+    <HeroClock />
+    <div class="hero-copy">
+      <h1 id="hero-title">Suena a la hora exacta, aunque el teléfono esté bloqueado.</h1>
+      <p class="lead">{site.description}</p>
+      <ActionLink
+        link={primaryLink}
+        label={primaryLabel}
+        pendingLabel="Próximamente en Google Play"
+        class="cta"
+      />
+    </div>
+  </section>
+
+  <section aria-labelledby="funciones-title">
+    <h2 id="funciones-title">Lo que hace</h2>
+    <FeatureList limit={3} heading="h3" />
+    <p class="more"><a href={allFeaturesHref}>Ver todas las funciones</a></p>
+  </section>
+
+  <section aria-labelledby="suena-title">
+    <h2 id="suena-title">Así suena</h2>
+    <p>Cuando llega la hora, la alarma aparece a pantalla completa aunque el teléfono esté bloqueado: el reloj, la etiqueta y un botón Descartar. Atrás también descarta. El sonido es el de alarma del sistema, en bucle.</p>
+  </section>
+
+  <section aria-labelledby="privacidad-title">
+    <h2 id="privacidad-title">Privacidad</h2>
+    <p>No pide permiso de internet. No recolecta datos. Tus alarmas viven en tu teléfono.</p>
+  </section>
+
+  <section aria-labelledby="descargas-title">
+    <h2 id="descargas-title">Descargas</h2>
+    {
+      latest && apkUrl ? (
+        <p>
+          Última versión: <span class="mono" translate="no">{latest.data.version}</span>, del {releaseDate}.{' '}
+          <a href={apkUrl}>Descargar el APK</a>.
+        </p>
+      ) : (
+        <p>Todavía no hay versiones publicadas. Cuando exista la primera, la vas a poder bajar acá.</p>
+      )
+    }
+    <p class="downloads-row">
+      <ActionLink
+        link={site.links.playStore}
+        label="Disponible en Google Play"
+        pendingLabel="Próximamente en Google Play"
+      />
+    </p>
+    <p class="downloads-row">
+      El código y el historial de compilaciones están en{' '}
+      <ActionLink link={site.links.repo} label="GitHub" /> y{' '}
+      <ActionLink link={site.links.actions} label="Actions" />.
     </p>
   </section>
 </BaseLayout>
 
 <style>
-  .intro { display: grid; gap: var(--space-3); justify-items: start; max-width: var(--measure); }
-  .intro h1 { margin: 0; }
-  .lead { margin: 0; font-size: 1.125rem; color: var(--muted); }
-  .source { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+  .hero { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
+  .hero-copy { display: grid; gap: var(--space-2); justify-items: start; }
+  .hero-copy h1, .hero-copy .lead { margin: 0; }
+  .lead { max-width: var(--measure); font-size: 1.125rem; color: var(--muted); }
+  section + section { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+  .more { margin: var(--space-3) 0 0; }
+  .downloads-row { margin: 0 0 var(--space-2); }
+  .mono { font-family: var(--font-mono); }
 </style>
