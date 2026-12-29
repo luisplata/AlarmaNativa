@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ActionLink from '../components/ActionLink.astro';
 import { site } from '../consts/site';
+import '../styles/legal.css';
 
 // Mirrors the seven uses-permission entries declared in app/src/main/AndroidManifest.xml on main.
 const permissions = [
@@ -149,17 +150,3 @@ const permissions = [
     </p>
   </section>
 </BaseLayout>
-
-<style>
-  .page-head { margin-bottom: var(--space-3); }
-  .lead { margin: 0 0 var(--space-2); color: var(--muted); font-size: 1.125rem; }
-  .meta { margin: 0; color: var(--muted); font-family: var(--font-mono); font-size: 0.875rem; }
-  section + section { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
-  .table-wrap { overflow-x: auto; margin-block: var(--space-2) var(--space-3); }
-  .perms { width: 100%; border-collapse: collapse; }
-  .perms caption { margin-bottom: var(--space-2); color: var(--muted); font-size: 0.875rem; text-align: left; }
-  .perms th, .perms td { padding: var(--space-2); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  .perms thead th { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
-  .perms tbody th { font-weight: 400; }
-  .perms code { font-family: var(--font-mono); font-size: 0.8125rem; overflow-wrap: anywhere; }
-</style>
