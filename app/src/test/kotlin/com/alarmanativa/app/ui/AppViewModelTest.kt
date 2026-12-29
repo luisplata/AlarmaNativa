@@ -154,9 +154,30 @@ class AppViewModelTest {
         assertEquals(15, saved.minute)
         assertEquals("Nueva", saved.label)
         assertTrue(saved.enabled)
-        // 08:15 local todavía no pasó → hoy 08:15 en Buenos Aires = 11:15 UTC.
+        // 08:15 local ya pasó (son las 10:00) → mañana 08:15 en Buenos Aires = 11:15 UTC.
         assertEquals(
-            mapOf("a1" to Instant.parse("2026-03-10T11:15:00Z").toEpochMilli()),
+            mapOf("a1" to Instant.parse("2026-03-11T11:15:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+    }
+
+    @Test
+    fun `saveAlarm of an alarm edited to a later time today schedules it for today`() = runTest {
+        val original = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, label = "")
+        val store = InMemoryTriggerStore(listOf(original))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm(alarmId = "a1", hour = 11, minute = 45, label = "")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals("a1", saved.id)
+        // 11:45 local todavía no pasó (son las 10:00) → hoy 11:45 en Buenos Aires = 14:45 UTC.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-10T14:45:00Z").toEpochMilli()),
             scheduler.scheduled,
         )
         assertEquals(Screen.Home, viewModel.uiState.value.screen)
