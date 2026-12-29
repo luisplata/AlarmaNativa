@@ -62,8 +62,8 @@ data class UiState(
  * Único ViewModel de la app: expone [uiState] y ejecuta las acciones del usuario sobre el
  * [TriggerStore] y el [TriggerCoordinator]. No hace trabajo periódico en segundo plano: sólo
  * reacciona a acciones puntuales, al flujo de triggers persistidos y a [refresh] (que llama la
- * Activity al volver al frente para releer permisos y reconciliar cuando cambió el de alarmas
- * exactas).
+ * Activity en cada `onResume` para releer permisos y reconciliar lo persistido, incluido el
+ * catch-up de alarmas y temporalizadores vencidos dentro de la ventana de gracia).
  */
 class AppViewModel(
     private val store: TriggerStore,
@@ -79,15 +79,9 @@ class AppViewModel(
     private val permissionStatus = MutableStateFlow(permissionChecker.current())
 
     /**
-     * Capacidad de programar alarmas exactas con la que se reconcilió por última vez; `null`
-     * hasta la primera reconciliación (que ocurre en el primer [refresh], al abrir la app).
-     */
-    private var reconciledExactAlarmGranted: Boolean? = null
-
-    /**
      * Id del timbre pedido por la Activity mientras se verifica contra el store. Evita que una
-     * reconciliación en el primer [refresh] (por ejemplo, al abrir la app desde la notificación
-     * de un temporalizador que acaba de vencer) complete el trigger que está sonando.
+     * reconciliación en [refresh] (por ejemplo, al abrir la app desde la notificación de un
+     * temporalizador que acaba de vencer) reprograme o complete el trigger que está sonando.
      */
     private var pendingRingId: String? = null
 
@@ -291,23 +285,23 @@ class AppViewModel(
     }
 
     /**
-     * Relee el estado de los permisos y, si cambió la capacidad de programar alarmas exactas
-     * (o es la primera lectura, al abrir la app), reconcilia lo persistido con el sistema:
-     * re-programa los triggers habilitados, completa los temporalizadores vencidos y actualiza
-     * [UiState.unschedulableIds] con los que quedaron sin disparo. La Activity la llama en cada
-     * `onResume`, así volver de los ajustes de permisos actualiza la tarjeta y re-programa las
-     * alarmas sin reiniciar la app.
+     * Relee el estado de los permisos y reconcilia lo persistido con el sistema en cada
+     * reanudación de la Activity (`onResume`), haya cambiado o no la capacidad de programar
+     * alarmas exactas: re-programa los triggers habilitados con la ventana de catch-up de
+     * [TriggerCoordinator] (una alarma o un temporalizador vencidos hace a lo sumo
+     * [TriggerCoordinator.CATCH_UP_GRACE_MS] se programan para sonar de inmediato; una alarma
+     * fuera de la ventana pasa a su próximo disparo), completa los temporalizadores vencidos
+     * hace más tiempo y actualiza [UiState.unschedulableIds] con los que quedaron sin disparo.
+     * Así volver de los ajustes de permisos actualiza la tarjeta y re-programa las alarmas sin
+     * reiniciar la app, y abrirla dentro de la ventana recupera un disparo perdido.
      *
-     * Si no cambió la capacidad de alarmas exactas no repite la reconciliación, y si hay un
-     * timbre en curso (o pedido y aún sin verificar) espera a terminar para no completar el
-     * trigger que está sonando.
+     * Si hay un timbre en curso (o pedido y aún sin verificar) no reconcilia, para no completar
+     * ni reprogramar el trigger que está sonando; se reintenta en la próxima reanudación.
      */
     fun refresh() {
         val status = permissionChecker.current()
         permissionStatus.value = status
         if (ringingTriggerId.value != null || pendingRingId != null) return
-        if (reconciledExactAlarmGranted == status.exactAlarmGranted) return
-        reconciledExactAlarmGranted = status.exactAlarmGranted
         viewModelScope.launch {
             unschedulableIds.value = coordinator.reconcile()
         }

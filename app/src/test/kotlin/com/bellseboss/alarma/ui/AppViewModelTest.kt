@@ -615,11 +615,12 @@ class AppViewModelTest {
                 durationSeconds = 300,
                 endsAtEpochMs = now.toEpochMilli() + 300_000,
             )
+            // Vencido hace 400 s: fuera de la ventana de catch-up de 300 s → se completa.
             val overdue = Trigger(
                 id = "t2",
                 kind = TriggerKind.TIMER,
                 durationSeconds = 60,
-                endsAtEpochMs = now.toEpochMilli() - 1_000,
+                endsAtEpochMs = now.toEpochMilli() - 400_000,
             )
             val store = InMemoryTriggerStore(listOf(alarm, timer, overdue))
             val scheduler = RecordingScheduler(allowed = false)
@@ -652,7 +653,7 @@ class AppViewModelTest {
         }
 
     @Test
-    fun `refresh without an exact alarm capability change does not reconcile again`() = runTest {
+    fun `refresh reconciles on every resume even without a capability change`() = runTest {
         val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
         val store = InMemoryTriggerStore(listOf(alarm))
         val scheduler = RecordingScheduler()
@@ -667,7 +668,71 @@ class AppViewModelTest {
         viewModel.refresh()
         advanceUntilIdle()
 
+        // El permiso de alarmas exactas no cambió, pero cada resume reconcilia lo persistido.
+        // 07:30 y 09:00 locales ya pasaron → mañana en Buenos Aires = 10:30Z y 12:00Z.
+        assertEquals(
+            mapOf(
+                "a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli(),
+                "a2" to Instant.parse("2026-03-11T12:00:00Z").toEpochMilli(),
+            ),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `refresh schedules an alarm that passed within the grace window at now`() = runTest {
+        // Son las 10:00 local; la alarma de las 09:58 pasó hace 2 minutos → suena ahora.
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 9, minute = 58)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(mapOf("a1" to now.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(alarm), store.current())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `refresh catches up a timer that ended within the grace window`() = runTest {
+        // Venció hace 2 minutos: dentro de la ventana de catch-up → se programa para ahora.
+        val timer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli() - 120_000,
+        )
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(mapOf("t1" to now.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(timer), store.current())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `refresh while an alarm is ringing does not schedule its catch-up`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 9, minute = 58)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        // Mientras suena no se reconcilia: no se programa el catch-up ni se toca el trigger.
+        assertEquals(listOf(alarm), store.current())
         assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals("a1", viewModel.uiState.value.ringingId)
     }
 
     @Test
