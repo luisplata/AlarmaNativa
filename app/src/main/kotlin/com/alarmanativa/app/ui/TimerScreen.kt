@@ -65,7 +65,8 @@ private const val MAX_SECONDS_DIGITS = 3
 /**
  * Pestaña del temporalizador. Si hay un temporalizador activo muestra su cuenta regresiva y el
  * botón para cancelarlo; si no, ofrece duraciones rápidas, minutos y segundos a mano, una
- * etiqueta opcional y el botón para iniciarlo.
+ * etiqueta opcional y el botón para iniciarlo. Si el activo está en [unschedulableIds] (el
+ * sistema no aceptó programarlo) muestra el aviso de que no va a sonar.
  *
  * Es un composable sin estado propio más allá del formulario: el temporalizador activo, el
  * error de validación y las acciones los maneja [AppViewModel]. El temporalizador es el mismo
@@ -77,6 +78,7 @@ private const val MAX_SECONDS_DIGITS = 3
 fun TimerScreen(
     activeTimer: Trigger?,
     error: String?,
+    unschedulableIds: Set<String>,
     onStartTimer: (durationSeconds: Long, label: String) -> Unit,
     onCancelTimer: (String) -> Unit,
     onSelectTab: (HomeTab) -> Unit,
@@ -94,6 +96,7 @@ fun TimerScreen(
         if (activeTimer != null) {
             ActiveTimer(
                 timer = activeTimer,
+                unschedulable = activeTimer.id in unschedulableIds,
                 onCancel = { onCancelTimer(activeTimer.id) },
                 modifier = Modifier
                     .fillMaxSize()
@@ -126,6 +129,7 @@ fun TimerScreen(
 @Composable
 private fun ActiveTimer(
     timer: Trigger,
+    unschedulable: Boolean,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -168,6 +172,17 @@ private fun ActiveTimer(
             style = MaterialTheme.typography.displayLarge,
             color = MaterialTheme.colorScheme.onBackground,
         )
+        if (unschedulable) {
+            // El temporalizador sigue activo en la app pero el sistema no lo programó: avisar
+            // que no va a sonar (la acción para resolverlo está en la tarjeta de permisos).
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.trigger_unschedulable_badge),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.height(32.dp))
         OutlinedButton(
             onClick = onCancel,
@@ -307,6 +322,7 @@ private fun TimerScreenSetupPreview() {
         TimerScreen(
             activeTimer = null,
             error = null,
+            unschedulableIds = emptySet(),
             onStartTimer = { _, _ -> },
             onCancelTimer = {},
             onSelectTab = {},
@@ -321,6 +337,7 @@ private fun TimerScreenErrorPreview() {
         TimerScreen(
             activeTimer = null,
             error = "La duración debe estar entre 1 segundo y 24 horas.",
+            unschedulableIds = emptySet(),
             onStartTimer = { _, _ -> },
             onCancelTimer = {},
             onSelectTab = {},
@@ -341,6 +358,7 @@ private fun TimerScreenActivePreview() {
                 endsAtEpochMs = System.currentTimeMillis() + 900_000L,
             ),
             error = null,
+            unschedulableIds = setOf("t1"),
             onStartTimer = { _, _ -> },
             onCancelTimer = {},
             onSelectTab = {},

@@ -49,7 +49,7 @@ data class UiState(
     val unschedulableIds: Set<String> = emptySet(),
     /** Id del trigger que está sonando ahora; `null` si no hay timbre activo. */
     val ringingId: String? = null,
-    /** Estado de los permisos de notificaciones y pantalla completa que muestra la UI. */
+    /** Estado de los permisos de alarma exacta, notificaciones y pantalla completa que muestra la UI. */
     val permissionStatus: PermissionStatus = PermissionStatus(),
     /**
      * Temporalizador activo que muestra la pestaña Temporalizador: el habilitado que vence
@@ -60,8 +60,10 @@ data class UiState(
 
 /**
  * Único ViewModel de la app: expone [uiState] y ejecuta las acciones del usuario sobre el
- * [TriggerStore] y el [TriggerCoordinator]. No hace trabajo en segundo plano: sólo reacciona a
- * acciones puntuales y al flujo de triggers persistidos.
+ * [TriggerStore] y el [TriggerCoordinator]. No hace trabajo periódico en segundo plano: sólo
+ * reacciona a acciones puntuales, al flujo de triggers persistidos y a [refresh] (que llama la
+ * Activity al volver al frente para releer permisos y reconciliar cuando cambió el de alarmas
+ * exactas).
  */
 class AppViewModel(
     private val store: TriggerStore,
@@ -75,6 +77,19 @@ class AppViewModel(
     private val unschedulableIds = MutableStateFlow<Set<String>>(emptySet())
     private val ringingTriggerId = MutableStateFlow<String?>(null)
     private val permissionStatus = MutableStateFlow(permissionChecker.current())
+
+    /**
+     * Capacidad de programar alarmas exactas con la que se reconcilió por última vez; `null`
+     * hasta la primera reconciliación (que ocurre en el primer [refresh], al abrir la app).
+     */
+    private var reconciledExactAlarmGranted: Boolean? = null
+
+    /**
+     * Id del timbre pedido por la Activity mientras se verifica contra el store. Evita que una
+     * reconciliación en el primer [refresh] (por ejemplo, al abrir la app desde la notificación
+     * de un temporalizador que acaba de vencer) complete el trigger que está sonando.
+     */
+    private var pendingRingId: String? = null
 
     init {
         // Si el trigger que está sonando deja de estar activo (por ejemplo, se descartó desde
@@ -249,10 +264,14 @@ class AppViewModel(
      * cuando un trigger dispara). Si el trigger ya no existe o está deshabilitado, se ignora.
      */
     fun ring(triggerId: String) {
+        pendingRingId = triggerId
         viewModelScope.launch {
             val trigger = store.get(triggerId)
             if (trigger != null && trigger.enabled) {
                 ringingTriggerId.value = triggerId
+            }
+            if (pendingRingId == triggerId) {
+                pendingRingId = null
             }
         }
     }
@@ -271,9 +290,27 @@ class AppViewModel(
         }
     }
 
-    /** Relee el estado de los permisos (por ejemplo, al volver de pedir las notificaciones). */
-    fun refreshPermissions() {
-        permissionStatus.value = permissionChecker.current()
+    /**
+     * Relee el estado de los permisos y, si cambió la capacidad de programar alarmas exactas
+     * (o es la primera lectura, al abrir la app), reconcilia lo persistido con el sistema:
+     * re-programa los triggers habilitados, completa los temporalizadores vencidos y actualiza
+     * [UiState.unschedulableIds] con los que quedaron sin disparo. La Activity la llama en cada
+     * `onResume`, así volver de los ajustes de permisos actualiza la tarjeta y re-programa las
+     * alarmas sin reiniciar la app.
+     *
+     * Si no cambió la capacidad de alarmas exactas no repite la reconciliación, y si hay un
+     * timbre en curso (o pedido y aún sin verificar) espera a terminar para no completar el
+     * trigger que está sonando.
+     */
+    fun refresh() {
+        val status = permissionChecker.current()
+        permissionStatus.value = status
+        if (ringingTriggerId.value != null || pendingRingId != null) return
+        if (reconciledExactAlarmGranted == status.exactAlarmGranted) return
+        reconciledExactAlarmGranted = status.exactAlarmGranted
+        viewModelScope.launch {
+            unschedulableIds.value = coordinator.reconcile()
+        }
     }
 
     private companion object {

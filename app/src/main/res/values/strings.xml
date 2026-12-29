@@ -12,6 +12,8 @@
     <string name="alarms_default_label">Alarma</string>
     <string name="alarms_edit_action">Editar alarma</string>
     <string name="alarms_toggle_description">Activar o desactivar: %1$s</string>
+    <!-- Aviso en una alarma o temporalizador activo que el sistema no aceptó programar. -->
+    <string name="trigger_unschedulable_badge">No sonará: activá Alarmas y recordatorios en Ajustes.</string>
 
     <!-- Editor de alarma -->
     <string name="alarm_edit_title_new">Nueva alarma</string>
@@ -42,6 +44,8 @@
 
     <!-- Permisos -->
     <string name="permissions_card_title">Para que la alarma suene completa</string>
+    <string name="permissions_exact_alarm_body">Activá Alarmas y recordatorios para que las alarmas y los temporalizadores se programen a la hora exacta.</string>
+    <string name="permissions_exact_alarm_action">Activar alarmas exactas</string>
     <string name="permissions_notifications_body">Permití las notificaciones para ver la alarma y descartarla desde la pantalla de bloqueo.</string>
     <string name="permissions_notifications_action">Permitir notificaciones</string>
     <string name="permissions_fullscreen_body">Activá la alarma a pantalla completa para que aparezca aunque el teléfono esté bloqueado.</string>

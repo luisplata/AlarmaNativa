@@ -28,10 +28,11 @@ import com.alarmanativa.app.alarm.PermissionStatus
 import com.alarmanativa.app.ui.theme.AlarmaNativaTheme
 
 /**
- * Tarjeta con los permisos que faltan para que la alarma suene completa: notificaciones (aviso
- * emergente, pantalla completa y descarte desde la notificación) y alarma a pantalla completa
- * sobre el bloqueo. Muestra sólo los permisos faltantes, cada uno con su acción para
- * resolverlo; si no falta ninguno no dibuja nada.
+ * Tarjeta con los permisos que faltan para que la alarma suene completa: alarma exacta
+ * ("Alarmas y recordatorios", API 31-32), notificaciones (aviso emergente, pantalla completa y
+ * descarte desde la notificación) y alarma a pantalla completa sobre el bloqueo. Muestra sólo
+ * los permisos faltantes, cada uno con su acción para resolverlo; si no falta ninguno no dibuja
+ * nada. El estado se relee al volver a la app (`onResume` → `AppViewModel.refresh`).
  */
 @Composable
 fun PermissionsCard(
@@ -51,6 +52,13 @@ fun PermissionsCard(
                 text = stringResource(R.string.permissions_card_title),
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (!status.exactAlarmGranted) {
+                PermissionRow(
+                    body = stringResource(R.string.permissions_exact_alarm_body),
+                    actionLabel = stringResource(R.string.permissions_exact_alarm_action),
+                    onAction = { openExactAlarmSettings(context) },
+                )
+            }
             if (!status.notificationsGranted) {
                 PermissionRow(
                     body = stringResource(R.string.permissions_notifications_body),
@@ -99,6 +107,24 @@ private fun PermissionRow(
     }
 }
 
+/**
+ * Abre los ajustes del sistema para permitir las alarmas exactas (API 31+, "Alarmas y
+ * recordatorios"). Al volver, `onResume` relee el permiso y re-programa lo que haya quedado
+ * pendiente.
+ */
+private fun openExactAlarmSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val intent = Intent(
+        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+        Uri.parse("package:${context.packageName}"),
+    )
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        // Sin pantalla de ajustes disponible: la tarjeta sigue mostrando el aviso.
+    }
+}
+
 /** Abre los ajustes del sistema para permitir la alarma a pantalla completa (API 34+). */
 private fun openFullScreenIntentSettings(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
@@ -121,6 +147,7 @@ private fun PermissionsCardPreview() {
             status = PermissionStatus(
                 notificationsGranted = false,
                 fullScreenIntentGranted = false,
+                exactAlarmGranted = false,
             ),
             onPermissionResult = {},
         )
