@@ -1,0 +1,100 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ActionLink from '../components/ActionLink.astro';
+import { site } from '../consts/site';
+import '../styles/legal.css';
+---
+
+<BaseLayout
+  title="Términos"
+  description="Términos de uso de AlarmaNativa: aceptación, uso aceptable, propiedad intelectual, garantías, responsabilidad, ley aplicable y contacto."
+>
+  <header class="page-head">
+    <h1>Términos de uso</h1>
+    <p class="lead">
+      Estos términos cubren el uso de AlarmaNativa (<span translate="no">{site.androidPackage}</span>).
+      Cómo se guardan tus datos está en la <ActionLink link={site.links.privacy} label="política de privacidad" />.
+    </p>
+    <p class="meta">Última actualización: <time datetime="2026-12-29">29 de diciembre de 2026</time> · Versión 1</p>
+  </header>
+
+  <section aria-labelledby="aceptacion-title">
+    <h2 id="aceptacion-title">Aceptación</h2>
+    <p>Usar AlarmaNativa implica aceptar estos términos. Si no estás de acuerdo, no uses la app.</p>
+  </section>
+
+  <section aria-labelledby="que-es-title">
+    <h2 id="que-es-title">Qué es AlarmaNativa</h2>
+    <p>
+      Es una app gratis para Android 8.0 o superior que programa alarmas y temporalizadores en tu
+      teléfono. No tiene cuentas, no se paga ni requiere suscripciones y funciona sin internet. Es un
+      recordatorio: no es un servicio crítico ni un dispositivo médico, y depende de que el teléfono
+      esté encendido, con batería y con los permisos concedidos.
+    </p>
+  </section>
+
+  <section aria-labelledby="uso-title">
+    <h2 id="uso-title">Uso aceptable</h2>
+    <p>
+      Usala para lo que quieras dentro de la ley. No la uses para molestar a otras personas, para
+      dañar el teléfono de nadie ni para vender una copia como propia.
+    </p>
+  </section>
+
+  <section aria-labelledby="propiedad-title">
+    <h2 id="propiedad-title">Propiedad intelectual</h2>
+    <p>
+      El nombre AlarmaNativa, su ícono y los textos de este sitio pertenecen al proyecto. El código
+      fuente está publicado en el <ActionLink link={site.links.repo} label="repositorio de GitHub" />{' '}
+      para consultarlo; no se otorgan derechos sobre el nombre, el ícono ni la marca.
+    </p>
+  </section>
+
+  <section aria-labelledby="tal-cual-title">
+    <h2 id="tal-cual-title">Se ofrece tal cual</h2>
+    <p>
+      La app se ofrece tal cual está, sin garantía de que una alarma o un temporalizador suenen
+      siempre: depende de los permisos, del ahorro de batería y del fabricante del teléfono. Probá las
+      alarmas importantes en tu teléfono antes de confiar en ellas.
+    </p>
+  </section>
+
+  <section aria-labelledby="responsabilidad-title">
+    <h2 id="responsabilidad-title">Limitación de responsabilidad</h2>
+    <p>
+      El proyecto no responde, en la medida permitida por la ley, por daños indirectos ni por
+      perjuicios que resulten de usar la app o de una alarma que no suene. Nada de estos términos
+      excluye derechos que la ley no deja renunciar.
+    </p>
+  </section>
+
+  <section aria-labelledby="cambios-title">
+    <h2 id="cambios-title">Cambios</h2>
+    <p>
+      Si estos términos cambian, la versión nueva se publica en esta página con su fecha actualizada.
+      Seguir usando la app después de esa fecha implica aceptar los términos nuevos.
+    </p>
+  </section>
+
+  <section aria-labelledby="ley-title">
+    <h2 id="ley-title">Ley aplicable</h2>
+    <p>
+      Estos términos se rigen por las leyes de la República Argentina y cualquier controversia se
+      resuelve ante los tribunales competentes según esa ley.
+    </p>
+  </section>
+
+  <section aria-labelledby="contacto-title">
+    <h2 id="contacto-title">Contacto</h2>
+    <p>
+      Si tenés preguntas sobre estos términos, el canal de contacto es el repositorio público:{' '}
+      <ActionLink
+        link={site.links.issues}
+        label="abrí un issue en GitHub"
+        pendingLabel="Próximamente"
+      />.
+    </p>
+  </section>
+
+  <p class="meta">Texto informativo de un proyecto personal; no es asesoría legal.</p>
+</BaseLayout>
