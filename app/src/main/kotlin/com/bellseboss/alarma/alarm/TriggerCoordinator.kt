@@ -29,26 +29,40 @@ class TriggerCoordinator(
 
     /**
      * Deja el registro del sistema al día con [trigger]:
-     * - deshabilitado → cancela cualquier disparo pendiente y devuelve `true`;
-     * - alarma → programa el próximo [TriggerMath.nextAlarmAt];
+     * - deshabilitado → cancela cualquier disparo pendiente, limpia el posponer persistido
+     *   ([Trigger.snoozedUntilEpochMs]) y devuelve `true`;
+     * - alarma habilitada → delega en [AlarmFirePolicy.userPlan]: programa estrictamente la
+     *   próxima ocurrencia posterior a ahora (nunca recupera una ocurrencia que acaba de pasar),
+     *   limpia el posponer y marca la última ocurrencia previa como atendida
+     *   ([Trigger.lastHandledOccurrenceEpochMs]). El trigger resultante se persiste en el store
+     *   antes de programar, aunque el sistema no acepte el registro, para que una
+     *   reconciliación posterior no recupere la ocurrencia que acaba de pasar. Si el plan no
+     *   tiene instante de disparo ([AlarmRepeat.Date] ya pasada o en el instante exacto), la
+     *   alarma queda persistida deshabilitada, se cancela su registro y se devuelve `true` (no
+     *   se marca como no programable);
      * - temporalizador → programa en `endsAtEpochMs`; si no tiene un instante futuro (o es
      *   nulo) lo calcula como ahora + `durationSeconds` y lo persiste en el store.
      *
      * Devuelve `false` si no se pudo programar (sin permiso de alarma exacta, error del sistema
-     * o datos inválidos). Nunca lanza: el trigger persistido queda como está.
+     * o datos inválidos). Nunca lanza.
      */
     suspend fun apply(trigger: Trigger): Boolean {
         if (!trigger.enabled) {
             cancelSafely(trigger.id)
+            store.update(trigger.id) { it.copy(snoozedUntilEpochMs = null) }
             return true
         }
         val now = clock()
         val fireAt: Long = when (trigger.kind) {
             TriggerKind.ALARM -> {
-                val hour = trigger.hour
-                val minute = trigger.minute
-                if (hour == null || minute == null || hour !in 0..23 || minute !in 0..59) return false
-                TriggerMath.nextAlarmAt(hour, minute, now, zone()).toEpochMilli()
+                val plan = AlarmFirePolicy.userPlan(trigger, now, zone()) ?: return false
+                store.update(trigger.id) { plan.trigger }
+                val at = plan.fireAtEpochMs
+                if (at == null) {
+                    cancelSafely(trigger.id)
+                    return true
+                }
+                at
             }
 
             TriggerKind.TIMER -> {
@@ -69,13 +83,22 @@ class TriggerCoordinator(
     }
 
     /**
-     * Reconcilia todo lo persistido con el sistema, sin UI, aplicando la ventana de catch-up
-     * ([CATCH_UP_GRACE_MS]):
-     * - alarma habilitada → ahora si su última ocurrencia pasó hace a lo sumo
-     *   [CATCH_UP_GRACE_MS] (inclusive), si no su próximo [TriggerMath.nextAlarmAt];
-     * - temporalizador → `endsAtEpochMs` si es futuro; ahora si venció dentro de la ventana;
-     *   si no (o sin `endsAtEpochMs`) se completa (elimina);
-     * - trigger deshabilitado → se cancela.
+     * Reconcilia todo lo persistido con el sistema, sin UI:
+     * - trigger deshabilitado → se cancela su registro y no se toca el store;
+     * - alarma habilitada → delega en [AlarmFirePolicy.reconcilePlan], en este orden:
+     *   1. posponer estrictamente futuro → se programa en el posponer (se conserva);
+     *   2. posponer vencido dentro de [CATCH_UP_GRACE_MS] (extremos inclusive) → se programa
+     *      para ahora (se conserva el posponer);
+     *   3. posponer obsoleto → se limpia y se sigue;
+     *   4. última ocurrencia dentro de [CATCH_UP_GRACE_MS] (extremos inclusive) y posterior a
+     *      [Trigger.lastHandledOccurrenceEpochMs] → catch-up para ahora;
+     *   5. si no, la próxima ocurrencia según [Trigger.repeat]; una alarma [AlarmRepeat.Date]
+     *      sin ocurrencia futura se persiste deshabilitada, se cancela su registro y no se marca
+     *      como no programable.
+     *   El trigger resultante sólo se persiste si cambió (posponer limpiado o deshabilitado).
+     *   Si la política devuelve `null` (datos inválidos) el id queda como no programable;
+     * - temporalizador habilitado → `endsAtEpochMs` si es futuro; ahora si venció dentro de la
+     *   ventana; si no (o sin `endsAtEpochMs`) se elimina del store.
      *
      * Un catch-up que no se puede programar no se mueve al día siguiente ni se completa: el
      * trigger queda como está y su id se devuelve en el conjunto de no programables (sin
@@ -95,20 +118,23 @@ class TriggerCoordinator(
             }
             when (trigger.kind) {
                 TriggerKind.ALARM -> {
-                    val hour = trigger.hour
-                    val minute = trigger.minute
-                    val fireAt = if (hour != null && minute != null && hour in 0..23 && minute in 0..59) {
-                        TriggerMath.reconcileAlarmAt(
-                            hour,
-                            minute,
-                            now,
-                            currentZone,
-                            CATCH_UP_GRACE_MS,
-                        ).toEpochMilli()
-                    } else {
-                        null
+                    val plan = AlarmFirePolicy.reconcilePlan(
+                        trigger,
+                        now,
+                        currentZone,
+                        CATCH_UP_GRACE_MS,
+                    )
+                    if (plan == null) {
+                        unschedulable += trigger.id
+                        continue
                     }
-                    if (fireAt == null || !scheduleSafely(trigger.id, fireAt)) {
+                    if (plan.trigger != trigger) {
+                        store.update(trigger.id) { plan.trigger }
+                    }
+                    val fireAt = plan.fireAtEpochMs
+                    if (fireAt == null) {
+                        cancelSafely(trigger.id)
+                    } else if (!scheduleSafely(trigger.id, fireAt)) {
                         unschedulable += trigger.id
                     }
                 }
@@ -122,7 +148,7 @@ class TriggerCoordinator(
                         else -> null
                     }
                     if (fireAt == null) {
-                        store.completeFire(trigger.id)
+                        store.delete(trigger.id)
                     } else if (!scheduleSafely(trigger.id, fireAt)) {
                         unschedulable += trigger.id
                     }

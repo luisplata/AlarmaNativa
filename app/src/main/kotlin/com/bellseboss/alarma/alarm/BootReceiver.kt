@@ -13,14 +13,22 @@ import kotlinx.coroutines.launch
 
 /**
  * Reconciliación sin UI tras un arranque del sistema o un cambio del permiso de alarmas exactas:
- * re-programa los triggers habilitados con [TriggerCoordinator.reconcile], que aplica la ventana
- * de catch-up ([TriggerCoordinator.CATCH_UP_GRACE_MS]): una alarma o un temporalizador cuyo
- * disparo ocurrió hace a lo sumo ese tiempo se programa para sonar de inmediato (por el camino
- * normal de disparo, nunca arrancando UI ni un servicio desde el arranque); una alarma fuera de
- * la ventana va a su próximo disparo y un temporalizador vencido hace más tiempo se completa.
+ * re-programa los triggers habilitados con [TriggerCoordinator.reconcile], que aplica la política
+ * de disparo ([AlarmFirePolicy]) y la ventana de catch-up
+ * ([TriggerCoordinator.CATCH_UP_GRACE_MS]):
+ * - una alarma con posponer ([Trigger.snoozedUntilEpochMs]) estrictamente futuro se programa en
+ *   el posponer; un posponer vencido hace a lo sumo la ventana se programa para ahora; un
+ *   posponer más viejo se limpia y se sigue con la regla;
+ * - una ocurrencia sin atender ([Trigger.lastHandledOccurrenceEpochMs]) que ocurrió hace a lo
+ *   sumo la ventana se programa para sonar de inmediato (por el camino normal de disparo, nunca
+ *   arrancando UI ni un servicio desde el arranque); si no, la alarma va a su próxima ocurrencia
+ *   según [Trigger.repeat], y una alarma [AlarmRepeat.Date] sin ocurrencia futura queda
+ *   deshabilitada;
+ * - un temporalizador futuro se programa en su vencimiento, uno vencido dentro de la ventana se
+ *   programa para ahora y uno vencido hace más tiempo se elimina.
  * Termina en milisegundos: no arranca ningún servicio, no muestra UI y no queda nada corriendo en
- * segundo plano. Si el permiso de alarmas exactas está revocado, los triggers quedan persistidos
- * y se reintentan en la próxima reconciliación.
+ * segundo plano. Si el permiso de alarmas exactas está revocado o el sistema rechaza un registro,
+ * los triggers quedan persistidos y se reintentan en la próxima reconciliación.
  *
  * `exported=false` en el manifiesto: sólo recibe broadcasts del sistema (ambas acciones son
  * protegidas y las envía únicamente el sistema operativo).
