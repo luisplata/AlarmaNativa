@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "id": "v1.1.0",
+    "version": "1.1.0",
+    "date": "2026-12-29",
+    "notes": "Alarmas que se repiten (todos los días, días de la semana, cada N días o una fecha), «Posponer 10 min», «Detener» y un timbre que arranca suave y sube de volumen. Primera versión con APK firmado.",
+    "apkUrl": "https://github.com/luisplata/AlarmaNativa/releases/download/v1.1.0/AlarmaNativa-v1.1.0.apk",
+    "aabUrl": "https://github.com/luisplata/AlarmaNativa/releases/download/v1.1.0/AlarmaNativa-v1.1.0.aab"
+  }
+]
