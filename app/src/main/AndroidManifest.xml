@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Resiliencia: enterarse del reinicio del dispositivo para re-programar lo persistido. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name=".AlarmaApp"
         android:allowBackup="true"
@@ -38,6 +41,17 @@
         <receiver
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />
+        <!-- Tras reiniciar el dispositivo o al concederse el permiso de alarmas exactas reconcilia
+             lo persistido (unos milisegundos) y termina; no arranca servicios. exported=false:
+             sólo recibe broadcasts del sistema. -->
+        <receiver
+            android:name=".alarm.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <!-- Timbre: servicio en primer plano efímero; sólo existe mientras suena la alarma. -->
         <service
             android:name=".alarm.RingingService"
