@@ -5,4 +5,4 @@ order: 1
 source: app/src/main/kotlin/com/bellseboss/alarma/ui/AlarmsScreen.kt
 ---
 
-Evidencia: AlarmRow en AlarmsScreen.kt (hora, etiqueta, Switch y toque para editar), botón "Nueva alarma" y estado vacío.
+Evidencia: AlarmRow en AlarmsScreen.kt (hora, etiqueta, Switch y toque para editar; debajo, la línea de repetición y, si está pospuesta, «Pospuesta hasta HH:mm»), botón "Nueva alarma" y estado vacío.

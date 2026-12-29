@@ -5,4 +5,4 @@ order: 9
 source: app/src/main/kotlin/com/bellseboss/alarma/alarm/BootReceiver.kt
 ---
 
-Evidencia: BootReceiver.kt (exported=false) atiende BOOT_COMPLETED y SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED; TriggerCoordinator.reconcile() reprograma alarmas y temporalizadores futuros y completa los vencidos, sin servicios ni UI.
+Evidencia: BootReceiver.kt (exported=false) atiende BOOT_COMPLETED y SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED; TriggerCoordinator.reconcile() reprograma con AlarmFirePolicy los triggers habilitados: un pospuesto futuro se respeta, el catch-up de hasta 5 minutos se programa para ahora, la alarma sigue su próxima ocurrencia según la repetición (una alarma de una fecha ya pasada queda deshabilitada) y un temporalizador vencido fuera de la ventana se elimina; sin servicios ni UI.
