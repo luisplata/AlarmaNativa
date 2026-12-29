@@ -14,7 +14,7 @@ Requisitos: JDK 17 y Android SDK con API 37.
 ./gradlew assembleDebug test
 ```
 
-El CI (`.github/workflows/android-ci.yml`) corre `./gradlew assembleDebug test` en cada push a `main` y en cada PR que toque algo fuera de `web/` (los cambios solo de `web/**` no lo disparan; ver [Web](#web)). El AAB de Play se arma en `.github/workflows/release.yml` (ver [Release](#release)).
+El CI (`.github/workflows/android-ci.yml`) corre `./gradlew assembleDebug test` en cada push a `main` y en cada PR que toque algo fuera de `web/` (los cambios solo de `web/**` no lo disparan; ver [Web](#web)). El AAB de Play y el APK firmado se arman en `.github/workflows/release.yml` (ver [Release](#release)).
 
 ## Web
 
@@ -129,22 +129,34 @@ STORE_PASSWORD="$(openssl rand -hex 24)"; export STORE_PASSWORD KEY_PASSWORD="$S
    - **Tag**: `git tag v1.0 && git push origin v1.0`. El tag tiene que ser `v<versionName>`; si no coincide, el workflow falla.
    - **Manual**: Actions, Release AAB, Run workflow sobre `main`. Crea o actualiza el release del tag `v<versionName>`.
 4. `.github/workflows/release.yml` hace todo lo demás:
-   - `test` + `bundleRelease` firmado con los 4 secretos (`KEYSTORE_PATH` apunta a `$RUNNER_TEMP/upload.jks`, que se borra siempre al final).
-   - Verifica la firma (`jarsigner -verify`, `keytool -printcert -jarfile` con `CN=AlarmaNativa Upload`) y el bundle con bundletool 1.18.3 (`validate`, `dump manifest`: package `com.bellseboss.alarma`, `versionCode`, `versionName`, y que el tag coincida con `v<versionName>`).
-   - Sube el AAB como artifact `alarma-nativa-release-aab` (retención 30 días) y lo adjunta a un GitHub Release (idempotente: `release view` + `upload --clobber`, o `release create`).
-5. Descargá el AAB desde Releases, o con `gh run download <run-id> -n alarma-nativa-release-aab`.
+   - `test` + `bundleRelease` + `assembleRelease` firmados con los 4 secretos (`KEYSTORE_PATH` apunta a `$RUNNER_TEMP/upload.jks`, que se borra siempre al final). El APK se firma con la misma `signingConfig` de release, así que lleva la misma upload key.
+   - Verifica el AAB (`jarsigner -verify`, `keytool -printcert -jarfile` con `CN=AlarmaNativa Upload`) y su manifiesto con bundletool 1.18.3 (`validate`, `dump manifest`: package `com.bellseboss.alarma`, `versionCode`, `versionName`, y que el tag coincida con `v<versionName>`).
+   - Verifica el APK: firma con `apksigner verify --verbose --print-certs` (tiene que estar `CN=AlarmaNativa Upload`) y manifiesto con `aapt2 dump badging` (mismo package, `versionCode` y `versionName` que el AAB; si no coinciden, falla).
+   - Después de verificar, copia las salidas de Gradle a un directorio de staging con nombres branded: `AlarmaNativa-v<versionName>.aab` y `AlarmaNativa-v<versionName>.apk`.
+   - Sube dos artifacts (retención 30 días): `alarma-nativa-release-aab` y `alarma-nativa-release-apk` (adentro van los archivos branded).
+   - Adjunta ambos al GitHub Release: `AlarmaNativa-v<versionName>.aab` (el que se sube a Play Console) y `AlarmaNativa-v<versionName>.apk` (firmado con la misma upload key, para instalar directo o QA). Idempotente: `release view` + `upload --clobber`, o `release create`.
+5. Descargá el AAB o el APK branded desde Releases (`AlarmaNativa-v<versionName>.aab` / `.apk`), o con `gh run download <run-id> -n alarma-nativa-release-aab` / `-n alarma-nativa-release-apk`.
 
-### Verificación local de un AAB descargado
+El release v1.0 sólo trae `AlarmaNativa-v1.0.aab` (el AAB original renombrado); el APK se adjunta a partir del próximo release, que además necesita su bump de `versionCode`.
 
-No necesita keystore ni passwords:
+### Verificación local de un AAB o APK descargado
+
+No necesita keystore ni passwords (ejemplos con `AlarmaNativa-v1.0.aab` / `AlarmaNativa-v1.0.apk`):
 
 ```bash
-jarsigner -verify app-release.aab            # debe decir "jar verified"
-keytool -printcert -jarfile app-release.aab  # debe mostrar CN=AlarmaNativa Upload
-java -jar bundletool-all-1.18.3.jar validate --bundle=app-release.aab
-java -jar bundletool-all-1.18.3.jar dump manifest --bundle=app-release.aab --xpath=/manifest/@package
-java -jar bundletool-all-1.18.3.jar dump manifest --bundle=app-release.aab --xpath=/manifest/@android:versionCode
-java -jar bundletool-all-1.18.3.jar dump manifest --bundle=app-release.aab --xpath=/manifest/@android:versionName
+jarsigner -verify AlarmaNativa-v1.0.aab            # debe decir "jar verified"
+keytool -printcert -jarfile AlarmaNativa-v1.0.aab  # debe mostrar CN=AlarmaNativa Upload
+java -jar bundletool-all-1.18.3.jar validate --bundle=AlarmaNativa-v1.0.aab
+java -jar bundletool-all-1.18.3.jar dump manifest --bundle=AlarmaNativa-v1.0.aab --xpath=/manifest/@package
+java -jar bundletool-all-1.18.3.jar dump manifest --bundle=AlarmaNativa-v1.0.aab --xpath=/manifest/@android:versionCode
+java -jar bundletool-all-1.18.3.jar dump manifest --bundle=AlarmaNativa-v1.0.aab --xpath=/manifest/@android:versionName
+```
+
+Para el APK (los binarios están en `$ANDROID_HOME/build-tools/<versión>/`):
+
+```bash
+apksigner verify --verbose --print-certs AlarmaNativa-v1.0.apk  # DN con CN=AlarmaNativa Upload
+aapt2 dump badging AlarmaNativa-v1.0.apk | grep '^package:'     # package, versionCode y versionName
 ```
 
 ## Pasos manuales en Play Console
