@@ -34,14 +34,20 @@ class AlarmNotifications(context: Context) {
 
     /**
      * Construye la notificación del timbre para [triggerId]. [label] `null` (o en blanco) usa
-     * la etiqueta genérica de alarma: se usa mientras se carga el trigger y en el respaldo sin
-     * servicio.
+     * la etiqueta genérica según [kind] ("Alarma" o "Temporalizador"): se usa mientras se carga
+     * el trigger y en el respaldo sin servicio.
      */
-    fun buildRinging(triggerId: String, label: String?): Notification {
+    fun buildRinging(triggerId: String, label: String?, kind: TriggerKind? = null): Notification {
         val openIntent = RingingIntents.openRingingPendingIntent(appContext, triggerId)
         val dismissIntent = RingingIntents.dismissPendingIntent(appContext, triggerId)
         val title = label?.takeIf { it.isNotBlank() }
-            ?: appContext.getString(R.string.alarms_default_label)
+            ?: appContext.getString(
+                if (kind == TriggerKind.TIMER) {
+                    R.string.timer_default_label
+                } else {
+                    R.string.alarms_default_label
+                },
+            )
         val builder = NotificationCompat.Builder(appContext, CHANNEL_RINGING)
             .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(title)
@@ -62,8 +68,8 @@ class AlarmNotifications(context: Context) {
     }
 
     /** Publica (o actualiza) la notificación del timbre para [triggerId]. */
-    fun showRinging(triggerId: String, label: String?) {
-        notificationManager.notify(NOTIFICATION_ID, buildRinging(triggerId, label))
+    fun showRinging(triggerId: String, label: String?, kind: TriggerKind? = null) {
+        notificationManager.notify(NOTIFICATION_ID, buildRinging(triggerId, label, kind))
     }
 
     /** Retira la notificación del timbre. */

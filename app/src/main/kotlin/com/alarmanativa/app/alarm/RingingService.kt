@@ -82,8 +82,8 @@ class RingingService : Service() {
                 stopRinging()
                 return@launch
             }
-            // 2. Notificación con la etiqueta real y recién ahora el audio de alarma.
-            notifications.showRinging(triggerId, label = trigger.label)
+            // 2. Notificación con la etiqueta real (o la genérica de su tipo) y recién ahora el audio.
+            notifications.showRinging(triggerId, label = trigger.label, kind = trigger.kind)
             ringtonePlayer.play()
             Log.i(
                 TAG,

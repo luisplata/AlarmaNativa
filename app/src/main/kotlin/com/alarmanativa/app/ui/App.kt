@@ -93,7 +93,13 @@ fun AppContent(
             if (ringingTrigger != null) {
                 // El timbre tapa cualquier pantalla; Atrás también descarta.
                 BackHandler(onBack = onDismissRinging)
-                val defaultLabel = stringResource(R.string.alarms_default_label)
+                val defaultLabel = stringResource(
+                    if (ringingTrigger.kind == TriggerKind.TIMER) {
+                        R.string.timer_default_label
+                    } else {
+                        R.string.alarms_default_label
+                    },
+                )
                 key(ringingTrigger.id) {
                     RingingScreen(
                         label = ringingTrigger.label.ifBlank { defaultLabel },
