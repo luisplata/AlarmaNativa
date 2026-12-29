@@ -16,3 +16,11 @@ captures/
 
 # OS
 .DS_Store
+
+# Secrets and signing (never commit)
+.secrets/
+*.jks
+*.keystore
+*.p12
+key.properties
+keystore.properties
