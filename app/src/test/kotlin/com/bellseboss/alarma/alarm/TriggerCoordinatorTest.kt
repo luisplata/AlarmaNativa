@@ -1,7 +1,9 @@
 package com.bellseboss.alarma.alarm
 
 import com.bellseboss.alarma.data.TriggerStore
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +36,8 @@ class TriggerCoordinatorTest {
         assertTrue(coordinator(store, scheduler).apply(alarm))
 
         assertEquals(mapOf("a1" to Instant.parse("2026-03-10T14:00:00Z").toEpochMilli()), scheduler.scheduled)
-        assertEquals(listOf(alarm), store.current())
+        // La ocurrencia previa (ayer 11:00 local = 14:00 UTC) queda marcada como atendida.
+        assertEquals(listOf(alarm.copy(lastHandledOccurrenceEpochMs = Instant.parse("2026-03-09T14:00:00Z").toEpochMilli())), store.current())
     }
 
     @Test
@@ -83,7 +86,12 @@ class TriggerCoordinatorTest {
         assertFalse(coordinator(store, scheduler).apply(alarm))
 
         assertTrue(scheduler.scheduled.isEmpty())
-        assertEquals(listOf(alarm), store.current())
+        // La marca de ocurrencia atendida igual queda persistida: una reconciliación posterior
+        // no recupera la ocurrencia que acaba de pasar.
+        assertEquals(
+            listOf(alarm.copy(lastHandledOccurrenceEpochMs = Instant.parse("2026-03-09T14:00:00Z").toEpochMilli())),
+            store.current(),
+        )
     }
 
     @Test
@@ -95,7 +103,10 @@ class TriggerCoordinatorTest {
         assertFalse(coordinator(store, scheduler).apply(alarm))
 
         assertTrue(scheduler.scheduled.isEmpty())
-        assertEquals(listOf(alarm), store.current())
+        assertEquals(
+            listOf(alarm.copy(lastHandledOccurrenceEpochMs = Instant.parse("2026-03-09T14:00:00Z").toEpochMilli())),
+            store.current(),
+        )
     }
 
     @Test
@@ -107,6 +118,184 @@ class TriggerCoordinatorTest {
         assertFalse(coordinator(store, scheduler).apply(broken))
 
         assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `apply rejects invalid hour, minute or repeat fields`() = runTest {
+        val invalid = listOf(
+            Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 25, minute = 0),
+            Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 60),
+            Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30, repeat = AlarmRepeat.Weekdays(emptySet())),
+            Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30, repeat = AlarmRepeat.EveryNDays(1, LocalDate.of(2026, 3, 10))),
+            Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30, repeat = AlarmRepeat.EveryNDays(366, LocalDate.of(2026, 3, 10))),
+        )
+        for (broken in invalid) {
+            val store = InMemoryTriggerStore(listOf(broken))
+            val scheduler = RecordingScheduler()
+
+            assertFalse(coordinator(store, scheduler).apply(broken))
+
+            assertTrue(scheduler.scheduled.isEmpty())
+            assertEquals(listOf(broken), store.current())
+        }
+    }
+
+    @Test
+    fun `apply an alarm that just passed schedules tomorrow and marks the occurrence handled`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        // 07:30 local ya pasó (son las 10:00): mañana 07:30 en Buenos Aires = 10:30 UTC.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        val stored = store.current().single()
+        assertEquals(Instant.parse("2026-03-10T10:30:00Z").toEpochMilli(), stored.lastHandledOccurrenceEpochMs)
+        assertTrue(stored.enabled)
+        assertNull(stored.snoozedUntilEpochMs)
+    }
+
+    @Test
+    fun `apply clears an existing snooze`() = runTest {
+        val snoozedUntil = Instant.parse("2026-03-10T13:10:00Z").toEpochMilli()
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = snoozedUntil,
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        val stored = store.current().single()
+        assertNull(stored.snoozedUntilEpochMs)
+        assertEquals(Instant.parse("2026-03-10T10:30:00Z").toEpochMilli(), stored.lastHandledOccurrenceEpochMs)
+    }
+
+    @Test
+    fun `apply a weekday alarm schedules the next selected weekday`() = runTest {
+        // Martes 10:00 local: con Lun/Mié/Vie a las 09:00 la próxima es el miércoles 09:00.
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 9,
+            minute = 0,
+            repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T12:00:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        val stored = store.current().single()
+        // La última ocurrencia previa fue el lunes 09:00 local = 12:00 UTC.
+        assertEquals(Instant.parse("2026-03-09T12:00:00Z").toEpochMilli(), stored.lastHandledOccurrenceEpochMs)
+    }
+
+    @Test
+    fun `apply a future date alarm schedules its instant`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 15)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-15T10:30:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        // Una fecha futura no tiene ocurrencia previa: la marca sigue nula.
+        assertNull(stored.lastHandledOccurrenceEpochMs)
+    }
+
+    @Test
+    fun `apply an expired date alarm disables it and returns true`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 9)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        val stored = store.current().single()
+        assertFalse(stored.enabled)
+        assertEquals(Instant.parse("2026-03-09T10:30:00Z").toEpochMilli(), stored.lastHandledOccurrenceEpochMs)
+    }
+
+    @Test
+    fun `apply an every n days alarm schedules the anchored occurrence`() = runTest {
+        // Ancla 2026-01-01 + 3k días: la última fue el 2026-03-08 07:00 y la próxima es el 2026-03-11 07:00.
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            repeat = AlarmRepeat.EveryNDays(3, LocalDate.of(2026, 1, 1)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertEquals(
+            Instant.parse("2026-03-08T10:00:00Z").toEpochMilli(),
+            store.current().single().lastHandledOccurrenceEpochMs,
+        )
+    }
+
+    @Test
+    fun `apply a disabled alarm cancels and clears its snooze`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            enabled = false,
+            snoozedUntilEpochMs = Instant.parse("2026-03-10T13:10:00Z").toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        assertTrue(coordinator(store, scheduler).apply(alarm))
+
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertNull(store.current().single().snoozedUntilEpochMs)
+        assertFalse(store.current().single().enabled)
     }
 
     @Test
@@ -173,6 +362,8 @@ class TriggerCoordinatorTest {
 
         assertTrue(unschedulable.isEmpty())
         assertEquals(Instant.parse("2026-03-10T14:00:00Z").toEpochMilli(), scheduler.scheduled["a1"])
+        // Reconciliar no marca la ocurrencia previa como atendida: sólo aplica la política.
+        assertEquals(listOf(alarm), store.current())
     }
 
     @Test
@@ -207,7 +398,7 @@ class TriggerCoordinatorTest {
 
         assertTrue(unschedulable.isEmpty())
         assertEquals(mapOf("t1" to futureEndsAt), scheduler.scheduled)
-        assertEquals(listOf("t2", "t3"), store.completedFires)
+        assertEquals(listOf("t2", "t3"), store.deleted)
         assertEquals(listOf(future), store.current())
     }
 
@@ -363,7 +554,7 @@ class TriggerCoordinatorTest {
 
         assertTrue(unschedulable.isEmpty())
         assertTrue(scheduler.scheduled.isEmpty())
-        assertEquals(listOf("t1"), store.completedFires)
+        assertEquals(listOf("t1"), store.deleted)
         assertTrue(store.current().isEmpty())
     }
 
@@ -415,6 +606,350 @@ class TriggerCoordinatorTest {
             Instant.parse("2026-03-11T13:00:00Z").toEpochMilli(), // mañana 10:00 local
             scheduler.scheduled["a1"],
         )
+        assertEquals(
+            Instant.parse("2026-03-10T13:00:00Z").toEpochMilli(),
+            store.current().single().lastHandledOccurrenceEpochMs,
+        )
+    }
+
+    // ---- reconcile: ventana de gracia, repetición y estado por disparo ----
+
+    @Test
+    fun `reconcile catches up an alarm at the grace boundary inclusive`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val exactlyAtBoundary = now.plusMillis(300_000) // 10:05:00.000 local
+        val storeAtBoundary = InMemoryTriggerStore(listOf(alarm))
+        val schedulerAtBoundary = RecordingScheduler()
+
+        val unschedulableAtBoundary = coordinator(storeAtBoundary, schedulerAtBoundary, at = exactlyAtBoundary).reconcile()
+
+        assertTrue(unschedulableAtBoundary.isEmpty())
+        assertEquals(mapOf("a1" to exactlyAtBoundary.toEpochMilli()), schedulerAtBoundary.scheduled)
+        assertEquals(listOf(alarm), storeAtBoundary.current())
+
+        val oneMsLater = now.plusMillis(300_001) // 10:05:00.001 local
+        val storeLater = InMemoryTriggerStore(listOf(alarm))
+        val schedulerLater = RecordingScheduler()
+
+        val unschedulableLater = coordinator(storeLater, schedulerLater, at = oneMsLater).reconcile()
+
+        assertTrue(unschedulableLater.isEmpty())
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T13:00:00Z").toEpochMilli()), // mañana 10:00 local
+            schedulerLater.scheduled,
+        )
+        assertEquals(listOf(alarm), storeLater.current())
+    }
+
+    @Test
+    fun `reconcile catches up a weekday alarm and else schedules the next selected day`() = runTest {
+        // Martes 10:00 local: una alarma de Martes/Jueves a las 09:58 pasó hace 2 minutos → ahora.
+        val todayAlarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 9,
+            minute = 58,
+            repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY)),
+        )
+        val store = InMemoryTriggerStore(listOf(todayAlarm))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to now.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(todayAlarm), store.current())
+
+        // Lunes/Miércoles/Viernes a las 09:00, martes 10:00: fuera de gracia → miércoles 09:00.
+        val nextDayAlarm = Trigger(
+            id = "a2",
+            kind = TriggerKind.ALARM,
+            hour = 9,
+            minute = 0,
+            repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)),
+        )
+        val nextStore = InMemoryTriggerStore(listOf(nextDayAlarm))
+        val nextScheduler = RecordingScheduler()
+
+        val nextUnschedulable = coordinator(nextStore, nextScheduler, at = now).reconcile()
+
+        assertTrue(nextUnschedulable.isEmpty())
+        assertEquals(
+            mapOf("a2" to Instant.parse("2026-03-11T12:00:00Z").toEpochMilli()),
+            nextScheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `reconcile catches up an every n days alarm`() = runTest {
+        // Ancla 2026-01-01 + 3k días: la ocurrencia 2026-03-08 07:00 pasó hace 2 minutos.
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            repeat = AlarmRepeat.EveryNDays(3, LocalDate.of(2026, 1, 1)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val atOccurrence = Instant.parse("2026-03-08T10:02:00Z") // 07:02 local
+
+        val unschedulable = coordinator(store, scheduler, at = atOccurrence).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to atOccurrence.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(alarm), store.current())
+    }
+
+    @Test
+    fun `reconcile catches up a date alarm within grace and disables it beyond`() = runTest {
+        // Fecha de hoy a las 09:58, ahora 10:00 → catch-up para ahora.
+        val caughtUp = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 9,
+            minute = 58,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 10)),
+        )
+        val store = InMemoryTriggerStore(listOf(caughtUp))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to now.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(caughtUp), store.current())
+
+        // Fecha de hoy a las 09:54, ahora 10:00 → 6 minutos, fuera de gracia → deshabilitada.
+        val expired = Trigger(
+            id = "a2",
+            kind = TriggerKind.ALARM,
+            hour = 9,
+            minute = 54,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 10)),
+        )
+        val expiredStore = InMemoryTriggerStore(listOf(expired))
+        val expiredScheduler = RecordingScheduler()
+
+        val expiredUnschedulable = coordinator(expiredStore, expiredScheduler, at = now).reconcile()
+
+        assertTrue(expiredUnschedulable.isEmpty())
+        assertTrue(expiredScheduler.scheduled.isEmpty())
+        assertEquals(listOf("a2"), expiredScheduler.cancelled)
+        assertEquals(listOf(expired.copy(enabled = false)), expiredStore.current())
+    }
+
+    @Test
+    fun `reconcile disables a passed date alarm`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 9)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertEquals(listOf(alarm.copy(enabled = false)), store.current())
+    }
+
+    @Test
+    fun `reconcile does not catch up an occurrence that was already handled`() = runTest {
+        // Detenida a las 07:31 (ocurrencia 07:30 marcada), reconciliada a las 07:34 → mañana.
+        val stoppedAt = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            lastHandledOccurrenceEpochMs = Instant.parse("2026-03-10T10:30:00Z").toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(stoppedAt))
+        val scheduler = RecordingScheduler()
+        val at = Instant.parse("2026-03-10T10:34:00Z") // 07:34 local
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()), // mañana 07:30 local
+            scheduler.scheduled,
+        )
+        assertEquals(listOf(stoppedAt), store.current())
+    }
+
+    @Test
+    fun `reconcile schedules an alarm at a future snooze`() = runTest {
+        val snoozedUntil = Instant.parse("2026-03-10T10:41:00Z").toEpochMilli() // 07:41 local
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = snoozedUntil,
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val at = Instant.parse("2026-03-10T10:33:00Z") // 07:33 local
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to snoozedUntil), scheduler.scheduled)
+        assertEquals(listOf(alarm), store.current())
+        assertEquals(snoozedUntil, store.current().single().snoozedUntilEpochMs)
+    }
+
+    @Test
+    fun `reconcile schedules an alarm at now when its snooze is within grace`() = runTest {
+        val snoozedUntil = Instant.parse("2026-03-10T10:30:00Z").toEpochMilli() // 07:30 local
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = snoozedUntil,
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val at = Instant.parse("2026-03-10T10:32:00Z") // 07:32 local, 2 minutos después
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to at.toEpochMilli()), scheduler.scheduled)
+        // El posponer se conserva: sólo se limpia cuando es obsoleto.
+        assertEquals(listOf(alarm), store.current())
+    }
+
+    @Test
+    fun `reconcile snooze grace boundary is inclusive`() = runTest {
+        val snoozedUntil = Instant.parse("2026-03-10T10:30:00Z").toEpochMilli() // 07:30 local
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = snoozedUntil,
+        )
+
+        val exactlyAtBoundary = Instant.parse("2026-03-10T10:35:00.000Z")
+        val storeAtBoundary = InMemoryTriggerStore(listOf(alarm))
+        val schedulerAtBoundary = RecordingScheduler()
+
+        val unschedulableAtBoundary = coordinator(storeAtBoundary, schedulerAtBoundary, at = exactlyAtBoundary).reconcile()
+
+        assertTrue(unschedulableAtBoundary.isEmpty())
+        assertEquals(mapOf("a1" to exactlyAtBoundary.toEpochMilli()), schedulerAtBoundary.scheduled)
+        assertEquals(listOf(alarm), storeAtBoundary.current())
+
+        val oneMsLater = Instant.parse("2026-03-10T10:35:00.001Z")
+        val storeLater = InMemoryTriggerStore(listOf(alarm))
+        val schedulerLater = RecordingScheduler()
+
+        val unschedulableLater = coordinator(storeLater, schedulerLater, at = oneMsLater).reconcile()
+
+        assertTrue(unschedulableLater.isEmpty())
+        // Posponer obsoleto → se limpia; la ocurrencia 07:30 ya está fuera de gracia → mañana 07:30.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+            schedulerLater.scheduled,
+        )
+        val storedLater = storeLater.current().single()
+        assertNull(storedLater.snoozedUntilEpochMs)
+        assertTrue(storedLater.enabled)
+    }
+
+    @Test
+    fun `reconcile clears a stale snooze and then applies the rule`() = runTest {
+        // Pospuesta a las 07:41 con la ocurrencia 07:30 ya atendida; arranque a las 07:50.
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = Instant.parse("2026-03-10T10:41:00Z").toEpochMilli(),
+            lastHandledOccurrenceEpochMs = Instant.parse("2026-03-10T10:30:00Z").toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val at = Instant.parse("2026-03-10T10:50:00Z") // 07:50 local
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        val stored = store.current().single()
+        assertNull(stored.snoozedUntilEpochMs)
+        assertEquals(Instant.parse("2026-03-10T10:30:00Z").toEpochMilli(), stored.lastHandledOccurrenceEpochMs)
+        assertTrue(stored.enabled)
+    }
+
+    @Test
+    fun `reconcile clears a stale snooze and then catches up an unhandled occurrence within grace`() = runTest {
+        // Alarma 07:00 con posponer obsoleto de las 06:50; a las 07:02 la ocurrencia 07:00 está en gracia.
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            snoozedUntilEpochMs = Instant.parse("2026-03-10T09:50:00Z").toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val at = Instant.parse("2026-03-10T10:02:00Z") // 07:02 local
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to at.toEpochMilli()), scheduler.scheduled)
+        val stored = store.current().single()
+        assertNull(stored.snoozedUntilEpochMs)
+        assertNull(stored.lastHandledOccurrenceEpochMs)
+    }
+
+    @Test
+    fun `reconcile reports a failed snooze scheduling and keeps the snooze`() = runTest {
+        val snoozedUntil = Instant.parse("2026-03-10T10:41:00Z").toEpochMilli() // 07:41 local
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = snoozedUntil,
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler(allowed = false)
+        val at = Instant.parse("2026-03-10T10:33:00Z") // 07:33 local
+
+        val unschedulable = coordinator(store, scheduler, at = at).reconcile()
+
+        assertEquals(setOf("a1"), unschedulable)
+        assertTrue(scheduler.scheduled.isEmpty())
+        val stored = store.current().single()
+        assertEquals(snoozedUntil, stored.snoozedUntilEpochMs)
+        assertTrue(stored.enabled)
+    }
+
+    @Test
+    fun `reconcile reports an alarm with invalid fields as unschedulable`() = runTest {
+        val broken = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 25, minute = 0)
+        val store = InMemoryTriggerStore(listOf(broken))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertEquals(setOf("a1"), unschedulable)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(listOf(broken), store.current())
     }
 }
 
@@ -422,6 +957,7 @@ private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : Trigg
 
     private val state = MutableStateFlow(initial)
     val completedFires = mutableListOf<String>()
+    val deleted = mutableListOf<String>()
 
     override val triggers: Flow<List<Trigger>> = state
 
@@ -438,6 +974,7 @@ private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : Trigg
     }
 
     override suspend fun delete(id: String) {
+        deleted += id
         state.update { list -> list.filterNot { it.id == id } }
     }
 
