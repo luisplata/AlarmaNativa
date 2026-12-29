@@ -1,0 +1,26 @@
+---
+import { resolveHref, type Link } from '../lib/links';
+
+interface Props {
+  link: Link;
+  label: string;
+  pendingLabel?: string;
+  class?: string;
+}
+
+const { link, label, pendingLabel = 'Próximamente', class: className } = Astro.props;
+// Pending links resolve to undefined: they render as text, never as <a href="#">.
+const href = resolveHref(link);
+---
+
+{
+  href ? (
+    <a class={className} href={href}>
+      {label}
+    </a>
+  ) : (
+    <span class:list={[className, 'is-pending']} data-status="pending">
+      {pendingLabel}
+    </span>
+  )
+}

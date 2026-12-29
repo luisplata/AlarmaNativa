@@ -1,0 +1,36 @@
+import { live, PENDING, type Link } from '../lib/links';
+
+export type LinkKey = 'repo' | 'issues' | 'actions' | 'releases' | 'playStore' | 'privacy';
+
+export interface SiteConfig {
+  name: string;
+  lang: 'es';
+  tagline: string;
+  description: string;
+  androidPackage: string;
+  minSdk: number;
+  links: Record<LinkKey, Link>;
+}
+
+// Single source of truth for every external URL in the site.
+// Internal links are stored as routes without the base path (e.g. '/privacidad/').
+// Destinations that do not exist yet stay PENDING until confirmed:
+//   playStore -> https://play.google.com/store/apps/details?id=com.alarmanativa.app
+//   releases  -> https://github.com/luisplata/AlarmaNativa/releases/latest
+export const site: SiteConfig = {
+  name: 'AlarmaNativa',
+  lang: 'es',
+  tagline: 'La hora que llega',
+  description:
+    'Alarmas y temporalizador sin internet, sin cuentas y sin que tengas que abrir la app.',
+  androidPackage: 'com.alarmanativa.app',
+  minSdk: 26,
+  links: {
+    repo: live('https://github.com/luisplata/AlarmaNativa'),
+    issues: live('https://github.com/luisplata/AlarmaNativa/issues'),
+    actions: live('https://github.com/luisplata/AlarmaNativa/actions'),
+    releases: PENDING,
+    playStore: PENDING,
+    privacy: live('/privacidad/'),
+  },
+};

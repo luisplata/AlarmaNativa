@@ -1,0 +1,28 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ActionLink from '../components/ActionLink.astro';
+import { site } from '../consts/site';
+---
+
+<BaseLayout>
+  <section class="intro" aria-labelledby="intro-title">
+    <h1 id="intro-title">{site.tagline}</h1>
+    <p class="lead">{site.description}</p>
+    <ActionLink
+      link={site.links.playStore}
+      label="Abrir en Google Play"
+      pendingLabel="Próximamente en Google Play"
+      class="cta"
+    />
+    <p class="source">
+      El código está en <ActionLink link={site.links.repo} label="GitHub" />
+    </p>
+  </section>
+</BaseLayout>
+
+<style>
+  .intro { display: grid; gap: var(--space-3); justify-items: start; max-width: var(--measure); }
+  .intro h1 { margin: 0; }
+  .lead { margin: 0; font-size: 1.125rem; color: var(--muted); }
+  .source { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+</style>
