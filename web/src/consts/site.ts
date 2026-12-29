@@ -24,7 +24,8 @@ export interface SiteConfig {
 // Internal links are stored as routes without the base path (e.g. '/privacidad/').
 // Destinations that do not exist yet stay PENDING until confirmed:
 //   playStore -> https://play.google.com/store/apps/details?id=com.bellseboss.alarma
-//   releases  -> https://github.com/luisplata/AlarmaNativa/releases/latest
+// Releases points at /releases/latest, which redirects to the newest tag (v1.0 today:
+// an .aab-only release, not installable on a phone).
 export const site: SiteConfig = {
   name: 'AlarmaNativa',
   lang: 'es',
@@ -37,7 +38,7 @@ export const site: SiteConfig = {
     repo: live('https://github.com/luisplata/AlarmaNativa'),
     issues: live('https://github.com/luisplata/AlarmaNativa/issues'),
     actions: live('https://github.com/luisplata/AlarmaNativa/actions'),
-    releases: PENDING,
+    releases: live('https://github.com/luisplata/AlarmaNativa/releases/latest'),
     playStore: PENDING,
     privacy: live('/privacidad/'),
     funciones: live('/funciones/'),
