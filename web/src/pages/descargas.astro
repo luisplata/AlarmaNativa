@@ -29,9 +29,10 @@ const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZon
         <div class="empty">
           <p class="empty-title">Todavía no hay una versión instalable para descargar.</p>
           <p>
-            En GitHub ya hay un release, pero trae solo el paquete <code translate="no">.aab</code>{' '}
-            que se sube a Google Play. Ese archivo no se instala en el teléfono: para bajar la app
-            hace falta un APK o la ficha en Google Play.
+            En GitHub ya hay un <ActionLink link={site.links.releases} label="release publicado" />,
+            pero trae solo el paquete <code translate="no">.aab</code> que se sube a Google Play.
+            Ese archivo no se instala en el teléfono: para bajar la app hace falta un APK o la ficha
+            en Google Play.
           </p>
           <p>
             El código y el historial de compilaciones ya están en{' '}
@@ -82,11 +83,7 @@ const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZon
         />
       </li>
       <li>
-        <ActionLink
-          link={site.links.releases}
-          label="Ver releases en GitHub"
-          pendingLabel="Ver releases en GitHub: todavía sin versión instalable"
-        />
+        <ActionLink link={site.links.releases} label="Ver releases en GitHub" />
       </li>
     </ul>
   </section>
