@@ -18,7 +18,7 @@ El CI (`.github/workflows/android-ci.yml`) corre `./gradlew assembleDebug test` 
 
 ## Web
 
-El sitio público es un proyecto Astro estático en `web/`, sin JS de cliente ni backend: https://luisplata.github.io/AlarmaNativa/ con `/funciones/`, `/descargas/` y `/privacidad/`. Lo publica `.github/workflows/web.yml` en GitHub Pages; en PRs solo corre `check` + `build`.
+El sitio público es un proyecto Astro estático en `web/`, sin JS de cliente ni backend: https://luisplata.github.io/AlarmaNativa/ con `/funciones/`, `/descargas/`, `/privacidad/` y `/terminos/`. Lo publica `.github/workflows/web.yml` en GitHub Pages; en PRs solo corre `check` + `build`.
 
 ### Correrlo local
 

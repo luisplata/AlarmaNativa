@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ActionLink from '../components/ActionLink.astro';
 import { site } from '../consts/site';
+import '../styles/legal.css';
 
 // Mirrors the seven uses-permission entries declared in app/src/main/AndroidManifest.xml on main.
 const permissions = [
@@ -44,23 +45,24 @@ const permissions = [
 
 <BaseLayout
   title="Privacidad"
-  description="Política de privacidad de AlarmaNativa: no recolecta datos, no pide permiso de internet y guarda tus alarmas solo en tu teléfono."
+  description="Política de privacidad de AlarmaNativa: no se recopila ni se comparte información, no pide permiso de internet y tus alarmas se guardan en tu teléfono."
 >
   <header class="page-head">
     <h1>Política de privacidad</h1>
     <p class="lead">
       AlarmaNativa (<span translate="no">{site.androidPackage}</span>) es una app para Android 8.0 o
-      superior. <strong>No recolecta datos</strong>, no pide permiso de internet y guarda tus alarmas y
-      temporalizadores solo en tu teléfono.
+      superior. No se recopila ni se comparte información, no pide permiso de internet y guarda tus
+      alarmas y temporalizadores en tu teléfono (salvo la copia de seguridad de Android, si la tenés
+      activada). Al usar la app aceptás los <ActionLink link={site.links.terms} label="términos de uso" />.
     </p>
-    <p class="meta">Última actualización: <time datetime="2026-12-29">29 de diciembre de 2026</time></p>
+    <p class="meta">Última actualización: <time datetime="2026-12-29">29 de diciembre de 2026</time> · Versión 1</p>
   </header>
 
   <section aria-labelledby="datos-title">
     <h2 id="datos-title">Qué datos recolecta: ninguno</h2>
     <p>
-      AlarmaNativa no recolecta, no transmite y no comparte datos personales. No tiene cuentas ni
-      formularios, y no se conecta a ningún servidor.
+      AlarmaNativa no recolecta, no transmite y no comparte datos personales: no se recopila ni se
+      comparte información. No tiene cuentas ni formularios, y no se conecta a ningún servidor.
     </p>
     <p>
       No incluye analytics, publicidad, cookies ni SDKs de terceros, y no hace trabajo de fondo.
@@ -72,10 +74,30 @@ const permissions = [
   <section aria-labelledby="local-title">
     <h2 id="local-title">Qué guarda en tu teléfono</h2>
     <p>
-      Tus alarmas, temporalizadores y preferencias se guardan solo en el dispositivo, en DataStore (el
+      Tus alarmas, temporalizadores y preferencias se guardan en el dispositivo, en DataStore (el
       almacenamiento local de Android). La app no los envía ni los comparte con nadie.
     </p>
-    <p>Se borran cuando desinstalás la app o cuando limpiás sus datos desde Ajustes de Android.</p>
+  </section>
+
+  <section aria-labelledby="retencion-title">
+    <h2 id="retencion-title">Retención y borrado</h2>
+    <p>
+      Tus alarmas, temporalizadores y preferencias siguen guardados en el DataStore del teléfono
+      mientras la app esté instalada. AlarmaNativa no tiene servidores ni recibe copia de esos datos.
+    </p>
+    <p>
+      Para borrarlos del teléfono, desinstalá la app o abrí Ajustes de Android → Aplicaciones →
+      AlarmaNativa → Almacenamiento → Borrar datos. Con eso se eliminan del dispositivo.
+    </p>
+    <p>
+      Copia de seguridad de Android: la app permite la copia de seguridad del sistema (<code
+        translate="no">android:allowBackup="true"</code
+      >). Si el backup de Android está activado en tu dispositivo, el sistema <strong>puede incluir</strong
+      > los datos de la app en la copia de seguridad de tu propia Cuenta de Google y restaurarlos si
+      reinstalás AlarmaNativa. Esa copia la administra Android, no AlarmaNativa: el proyecto no la
+      recibe ni puede acceder a ella. Podés revisarla, excluir las apps o borrarla desde Ajustes de
+      Android → Sistema → Copia de seguridad (o Ajustes → Google → Copia de seguridad).
+    </p>
   </section>
 
   <section aria-labelledby="permisos-title">
@@ -149,17 +171,3 @@ const permissions = [
     </p>
   </section>
 </BaseLayout>
-
-<style>
-  .page-head { margin-bottom: var(--space-3); }
-  .lead { margin: 0 0 var(--space-2); color: var(--muted); font-size: 1.125rem; }
-  .meta { margin: 0; color: var(--muted); font-family: var(--font-mono); font-size: 0.875rem; }
-  section + section { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
-  .table-wrap { overflow-x: auto; margin-block: var(--space-2) var(--space-3); }
-  .perms { width: 100%; border-collapse: collapse; }
-  .perms caption { margin-bottom: var(--space-2); color: var(--muted); font-size: 0.875rem; text-align: left; }
-  .perms th, .perms td { padding: var(--space-2); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  .perms thead th { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
-  .perms tbody th { font-weight: 400; }
-  .perms code { font-family: var(--font-mono); font-size: 0.8125rem; overflow-wrap: anywhere; }
-</style>

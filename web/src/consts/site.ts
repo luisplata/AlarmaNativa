@@ -7,6 +7,7 @@ export type LinkKey =
   | 'releases'
   | 'playStore'
   | 'privacy'
+  | 'terms'
   | 'funciones'
   | 'descargas';
 
@@ -41,6 +42,7 @@ export const site: SiteConfig = {
     releases: live('https://github.com/luisplata/AlarmaNativa/releases/latest'),
     playStore: PENDING,
     privacy: live('/privacidad/'),
+    terms: live('/terminos/'),
     funciones: live('/funciones/'),
     descargas: live('/descargas/'),
   },

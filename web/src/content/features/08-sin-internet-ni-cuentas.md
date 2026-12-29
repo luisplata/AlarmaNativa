@@ -1,6 +1,6 @@
 ---
 title: "Sin internet y sin cuentas"
-summary: "No pide permiso de internet, no tiene cuentas ni analytics. Tus alarmas y temporalizadores se guardan solo en tu teléfono."
+summary: "No pide permiso de internet, no tiene cuentas ni analytics. Tus alarmas y temporalizadores se guardan en tu teléfono y la app no los envía a ningún servidor."
 order: 8
 source: app/src/main/AndroidManifest.xml
 ---
