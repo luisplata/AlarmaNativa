@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineCollection } from 'astro:content';
 import { glob, file } from 'astro/loaders';
 import { z } from 'astro/zod';
@@ -13,9 +15,17 @@ const features = defineCollection({
   }),
 });
 
-// Releases are committed data. Missing or malformed releases.json breaks the build on purpose.
+// Releases are committed data. The file() loader only logs an error when its file is missing
+// (verified on 7.5.3), so guard it here: a missing releases.json must fail check and build.
+const releasesFile = './src/content/releases.json';
+if (!existsSync(fileURLToPath(new URL('./content/releases.json', import.meta.url)))) {
+  throw new Error(
+    `Missing releases data file: ${releasesFile} — restore web/src/content/releases.json (use [] while there are no releases)`,
+  );
+}
+
 const releases = defineCollection({
-  loader: file('./src/content/releases.json'),
+  loader: file(releasesFile),
   schema: z.object({
     id: z.string().min(1),
     version: z.string().min(1),
