@@ -14,7 +14,37 @@ Requisitos: JDK 17 y Android SDK con API 37.
 ./gradlew assembleDebug test
 ```
 
-El CI (`.github/workflows/android-ci.yml`) corre `./gradlew assembleDebug test` en cada push a `main` y en cada PR. El AAB de Play se arma en `.github/workflows/release.yml` (ver [Release](#release)).
+El CI (`.github/workflows/android-ci.yml`) corre `./gradlew assembleDebug test` en cada push a `main` y en cada PR que toque algo fuera de `web/` (los cambios solo de `web/**` no lo disparan; ver [Web](#web)). El AAB de Play se arma en `.github/workflows/release.yml` (ver [Release](#release)).
+
+## Web
+
+El sitio público es un proyecto Astro estático en `web/`, sin JS de cliente ni backend: https://luisplata.github.io/AlarmaNativa/ con `/funciones/`, `/descargas/` y `/privacidad/`. Lo publica `.github/workflows/web.yml` en GitHub Pages; en PRs solo corre `check` + `build`.
+
+### Correrlo local
+
+Requiere **Node 24** (el que pide `web/.nvmrc`; con `fnm` o `nvm`):
+
+```bash
+cd web
+fnm use          # o: nvm use 24
+npm ci
+npm run dev      # http://localhost:4321/AlarmaNativa/
+```
+
+- Astro 7 exige Node `>=22.23.4` y `web/.npmrc` tiene `engine-strict=true`: con un Node anterior `npm ci` falla a propósito. Si tu Node local no llega, el build de referencia es el de CI (Node 24).
+- Gates: `npm run check` (`astro check`) y `npm run build` (salida en `web/dist/`). CI es la fuente de verdad.
+- `base: '/AlarmaNativa'` en `web/astro.config.mjs`: es un project site de Pages, así que todo link y asset interno tiene que resolverse bajo `/AlarmaNativa/`, también en dev. No escribas `/AlarmaNativa` a mano: los links salen de `web/src/consts/site.ts` vía `withBase`/`resolveHref`, y un link `PENDING` se muestra como "Próximamente" sin `href`.
+
+### Contenido y publicación
+
+| Qué | Dónde |
+|---|---|
+| Features (una por feature verificada en `main`, con `source`) | `web/src/content/features/*.md` |
+| Versiones publicadas (`[]` mientras no haya un APK) | `web/src/content/releases.json` |
+| Links externos y estado `PENDING` | `web/src/consts/site.ts` |
+| Publicar | mergeá a `main`: `web.yml` valida y deploya a Pages |
+
+Los cambios solo de `web/**` no disparan Android CI (`paths-ignore` en `.github/workflows/android-ci.yml`).
 
 ## Firma
 
