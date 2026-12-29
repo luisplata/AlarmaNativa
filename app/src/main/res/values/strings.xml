@@ -17,4 +17,10 @@
     <string name="alarm_edit_save">Guardar</string>
     <string name="alarm_edit_delete">Eliminar alarma</string>
     <string name="alarm_edit_back">Volver</string>
+
+    <!-- Timbre -->
+    <string name="ringing_dismiss">Descartar</string>
+    <string name="ringing_notification_text">Sonando. Tocá para abrir la alarma.</string>
+    <string name="ringing_channel_name">Alarma sonando</string>
+    <string name="ringing_channel_description">Muestra la alarma mientras suena.</string>
 </resources>

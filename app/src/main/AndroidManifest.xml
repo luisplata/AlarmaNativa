@@ -8,6 +8,13 @@
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
 
+    <!-- Timbre: notificación (API 33+, se pide en tiempo de ejecución), pantalla completa sobre
+         el bloqueo (API 34+) y servicio en primer plano de tipo mediaPlayback. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
     <application
         android:name=".AlarmaApp"
         android:allowBackup="true"
@@ -17,9 +24,11 @@
         android:supportsRtl="true"
         android:windowSoftInputMode="adjustResize"
         android:theme="@style/Theme.AlarmaNativa">
+        <!-- singleTop: el timbre reutiliza la actividad existente (onNewIntent). -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -29,6 +38,11 @@
         <receiver
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />
+        <!-- Timbre: servicio en primer plano efímero; sólo existe mientras suena la alarma. -->
+        <service
+            android:name=".alarm.RingingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>
