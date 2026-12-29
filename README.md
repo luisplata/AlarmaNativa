@@ -40,7 +40,7 @@ npm run dev      # http://localhost:4321/AlarmaNativa/
 | Qué | Dónde |
 |---|---|
 | Features (una por feature verificada en `main`, con `source`) | `web/src/content/features/*.md` |
-| Versiones publicadas (`[]` mientras no haya un APK) | `web/src/content/releases.json` |
+| Versiones publicadas (una entrada por release instalable; ver `/descargas/`) | `web/src/content/releases.json` |
 | Links externos y estado `PENDING` | `web/src/consts/site.ts` |
 | Publicar | mergeá a `main`: `web.yml` valida y deploya a Pages |
 
@@ -171,7 +171,7 @@ Un dispatch falla antes de compilar si el tag `vX.Y.Z` calculado ya existe (loca
 - Descargá el AAB o el APK branded desde Releases (`AlarmaNativa-v<versionName>.aab` / `.apk`), o con `gh run download <run-id> -n alarma-nativa-release-aab` / `-n alarma-nativa-release-apk`.
 - La subida a Play Console es manual: subí el `.aab` a internal testing, probá desde Play y promové a producción (ver [Pasos manuales en Play Console](#pasos-manuales-en-play-console)). El APK es para instalar directo o QA; no se sube a Play.
 
-El release v1.0 sólo trae `AlarmaNativa-v1.0.aab` (el AAB original renombrado); el primer release con versionado automático (`v1.0.1`) ya adjunta AAB y APK.
+El release v1.0 sólo trae `AlarmaNativa-v1.0.aab` (el AAB original renombrado); el primer release con versionado automático (`v1.1.0`) ya adjunta AAB y APK.
 
 ### Verificación local de un AAB o APK descargado
 
