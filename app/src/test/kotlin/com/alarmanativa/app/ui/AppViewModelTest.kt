@@ -1,6 +1,8 @@
 package com.alarmanativa.app.ui
 
 import com.alarmanativa.app.alarm.AlarmScheduler
+import com.alarmanativa.app.alarm.PermissionChecker
+import com.alarmanativa.app.alarm.PermissionStatus
 import com.alarmanativa.app.alarm.Trigger
 import com.alarmanativa.app.alarm.TriggerCoordinator
 import com.alarmanativa.app.alarm.TriggerError
@@ -49,9 +51,11 @@ class AppViewModelTest {
     private fun TestScope.newViewModel(
         store: TriggerStore,
         scheduler: RecordingScheduler,
+        permissionChecker: PermissionChecker = FakePermissionChecker(),
+        onDismissRinging: (String) -> Unit = {},
     ): AppViewModel {
         val coordinator = TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
-        val viewModel = AppViewModel(store, coordinator)
+        val viewModel = AppViewModel(store, coordinator, permissionChecker, onDismissRinging)
         // Mantiene suscripto uiState (StateFlow con WhileSubscribed) durante todo el test.
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
         return viewModel
@@ -422,7 +426,171 @@ class AppViewModelTest {
         assertEquals(Screen.EditAlarm(alarmId = "a1"), viewModel.uiState.value.screen)
     }
 
+    // ---- timbre (ring / dismiss) ----
+
+    @Test
+    fun `ring shows the ringing screen for an enabled trigger`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, label = "Levantarme")
+        val viewModel = newViewModel(InMemoryTriggerStore(listOf(alarm)), RecordingScheduler())
+
+        viewModel.ring("a1")
+        advanceUntilIdle()
+
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+        assertEquals(listOf(alarm), viewModel.uiState.value.triggers)
+    }
+
+    @Test
+    fun `ring ignores unknown or disabled triggers`() = runTest {
+        val disabled = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, enabled = false)
+        val viewModel = newViewModel(InMemoryTriggerStore(listOf(disabled)), RecordingScheduler())
+
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.ringingId)
+
+        viewModel.ring("no-existe")
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.ringingId)
+    }
+
+    @Test
+    fun `ringing ends when the trigger is completed outside the UI`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val viewModel = newViewModel(store, RecordingScheduler())
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        // Simula el descarte desde la notificación: RingingService completa el disparo.
+        store.completeFire("a1")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.ringingId)
+        assertFalse(store.current().single().enabled)
+    }
+
+    @Test
+    fun `a dismissed ring does not come back when the same alarm is enabled again`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val viewModel = newViewModel(store, RecordingScheduler())
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        store.completeFire("a1")
+        advanceUntilIdle()
+        viewModel.setAlarmEnabled("a1", true)
+        advanceUntilIdle()
+
+        assertTrue(store.current().single().enabled)
+        assertNull(viewModel.uiState.value.ringingId)
+    }
+
+    @Test
+    fun `dismissRinging silences the service, disables the alarm and closes the ringing screen`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val requestedDismissals = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = RecordingScheduler(),
+            onDismissRinging = { id -> requestedDismissals += id },
+        )
+        viewModel.ring("a1")
+        advanceUntilIdle()
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertEquals(listOf("a1"), requestedDismissals)
+        assertNull(viewModel.uiState.value.ringingId)
+        assertFalse(store.current().single().enabled)
+    }
+
+    @Test
+    fun `dismissRinging removes a ringing timer`() = runTest {
+        val timer = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300)
+        val store = InMemoryTriggerStore(listOf(timer))
+        val requestedDismissals = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = RecordingScheduler(),
+            onDismissRinging = { id -> requestedDismissals += id },
+        )
+        viewModel.ring("t1")
+        advanceUntilIdle()
+        assertEquals("t1", viewModel.uiState.value.ringingId)
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertEquals(listOf("t1"), requestedDismissals)
+        assertNull(viewModel.uiState.value.ringingId)
+        assertTrue(store.current().isEmpty())
+    }
+
+    @Test
+    fun `dismissRinging without an active ring does nothing`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val requestedDismissals = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = RecordingScheduler(),
+            onDismissRinging = { id -> requestedDismissals += id },
+        )
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertTrue(requestedDismissals.isEmpty())
+        assertEquals(listOf(alarm), store.current())
+    }
+
+    // ---- permisos ----
+
+    @Test
+    fun `permissionStatus starts from the checker and refreshPermissions rereads it`() = runTest {
+        val checker = FakePermissionChecker(PermissionStatus(notificationsGranted = false))
+        val viewModel = newViewModel(
+            store = InMemoryTriggerStore(),
+            scheduler = RecordingScheduler(),
+            permissionChecker = checker,
+        )
+        advanceUntilIdle()
+        assertEquals(
+            PermissionStatus(notificationsGranted = false),
+            viewModel.uiState.value.permissionStatus,
+        )
+        assertTrue(viewModel.uiState.value.permissionStatus.hasMissing)
+
+        checker.status = PermissionStatus()
+        viewModel.refreshPermissions()
+        advanceUntilIdle()
+
+        assertEquals(PermissionStatus(), viewModel.uiState.value.permissionStatus)
+        assertFalse(viewModel.uiState.value.permissionStatus.hasMissing)
+    }
+
+    @Test
+    fun `permissionStatus defaults to granted when the checker has nothing missing`() = runTest {
+        val viewModel = newViewModel(InMemoryTriggerStore(), RecordingScheduler())
+        advanceUntilIdle()
+
+        assertEquals(PermissionStatus(), viewModel.uiState.value.permissionStatus)
+        assertFalse(viewModel.uiState.value.permissionStatus.hasMissing)
+    }
+
     // ---- fakes ----
+
+    private class FakePermissionChecker(
+        var status: PermissionStatus = PermissionStatus(),
+    ) : PermissionChecker {
+        override fun current(): PermissionStatus = status
+    }
 
     private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : TriggerStore {
         private val state = MutableStateFlow(initial)
