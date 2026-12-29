@@ -1,0 +1,164 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ActionLink from '../components/ActionLink.astro';
+import { site } from '../consts/site';
+
+// Mirrors the seven uses-permission entries declared in app/src/main/AndroidManifest.xml on main.
+const permissions = [
+  {
+    name: 'USE_EXACT_ALARM',
+    reason:
+      'Para que tus alarmas y temporalizadores suenen en el minuto exacto. En Android 13 o posterior, el sistema lo concede solo.',
+  },
+  {
+    name: 'SCHEDULE_EXACT_ALARM',
+    reason:
+      'Alarmas exactas en Android 12 y 12L (API 31–32). La app comprueba que esté habilitado antes de programar.',
+  },
+  {
+    name: 'POST_NOTIFICATIONS',
+    reason:
+      'Para mostrar la notificación del timbre cuando suena la alarma. En Android 13 o posterior te lo pide en pantalla.',
+  },
+  {
+    name: 'USE_FULL_SCREEN_INTENT',
+    reason:
+      'Para mostrar el timbre a pantalla completa sobre la pantalla de bloqueo (Android 14 o posterior).',
+  },
+  {
+    name: 'FOREGROUND_SERVICE',
+    reason:
+      'Para que el timbre siga sonando mientras suena la alarma. El servicio en primer plano existe solo en ese momento.',
+  },
+  {
+    name: 'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+    reason: 'Es el tipo de ese servicio: reproducción de audio para el sonido del timbre.',
+  },
+  {
+    name: 'RECEIVE_BOOT_COMPLETED',
+    reason:
+      'Para volver a programar tus alarmas y temporalizadores cuando reiniciás el teléfono. El receptor no está exportado: solo recibe avisos del sistema.',
+  },
+];
+---
+
+<BaseLayout
+  title="Privacidad"
+  description="Política de privacidad de AlarmaNativa: no recolecta datos, no pide permiso de internet y guarda tus alarmas solo en tu teléfono."
+>
+  <header class="page-head">
+    <h1>Política de privacidad</h1>
+    <p class="lead">
+      AlarmaNativa (<span translate="no">{site.androidPackage}</span>) es una app para Android 8.0 o
+      superior. <strong>No recolecta datos</strong>, no pide permiso de internet y guarda tus alarmas y
+      temporalizadores solo en tu teléfono.
+    </p>
+    <p class="meta">Última actualización: <time datetime="2026-12-29">29 de diciembre de 2026</time></p>
+  </header>
+
+  <section aria-labelledby="datos-title">
+    <h2 id="datos-title">Qué datos recolecta: ninguno</h2>
+    <p>
+      AlarmaNativa no recolecta, no transmite y no comparte datos personales. No tiene cuentas ni
+      formularios, y no se conecta a ningún servidor.
+    </p>
+    <p>
+      No incluye analytics, publicidad, cookies ni SDKs de terceros, y no hace trabajo de fondo.
+      Tampoco declara el permiso <code translate="no">INTERNET</code>: sin ese permiso, Android
+      directamente no le permite salir a la red.
+    </p>
+  </section>
+
+  <section aria-labelledby="local-title">
+    <h2 id="local-title">Qué guarda en tu teléfono</h2>
+    <p>
+      Tus alarmas, temporalizadores y preferencias se guardan solo en el dispositivo, en DataStore (el
+      almacenamiento local de Android). La app no los envía ni los comparte con nadie.
+    </p>
+    <p>Se borran cuando desinstalás la app o cuando limpiás sus datos desde Ajustes de Android.</p>
+  </section>
+
+  <section aria-labelledby="permisos-title">
+    <h2 id="permisos-title">Permisos que declara y para qué</h2>
+    <p>
+      La app declara estos siete permisos en Android. Cada uno cumple una sola función:
+    </p>
+    <div class="table-wrap">
+      <table class="perms">
+        <caption>Permisos que declara AlarmaNativa en Android y para qué los usa.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Permiso</th>
+            <th scope="col">Para qué lo usa</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            permissions.map((permission) => (
+              <tr>
+                <th scope="row">
+                  <code translate="no">{permission.name}</code>
+                </th>
+                <td>{permission.reason}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+    <p>
+      No hay más permisos. En particular, no pide acceso a internet, ubicación, contactos, cámara ni
+      archivos.
+    </p>
+  </section>
+
+  <section aria-labelledby="distribucion-title">
+    <h2 id="distribucion-title">Dónde se consigue la app</h2>
+    <p>
+      AlarmaNativa se distribuye como app para Android a través de Google Play y de GitHub Releases.
+      Al día de hoy todavía no hay una versión publicada en Google Play; cuando la haya, el enlace va a
+      estar en la página de <ActionLink link={site.links.descargas} label="descargas" /> de este sitio.
+    </p>
+  </section>
+
+  <section aria-labelledby="sitio-title">
+    <h2 id="sitio-title">Este sitio</h2>
+    <p>
+      El sitio que estás leyendo es estático: no usa cookies, analytics ni scripts de terceros.
+    </p>
+  </section>
+
+  <section aria-labelledby="contacto-title">
+    <h2 id="contacto-title">Contacto</h2>
+    <p>
+      Si tenés preguntas sobre esta política, el canal de contacto es el repositorio público:{' '}
+      <ActionLink
+        link={site.links.issues}
+        label="abrí un issue en GitHub"
+        pendingLabel="Próximamente"
+      />.
+    </p>
+  </section>
+
+  <section aria-labelledby="cambios-title">
+    <h2 id="cambios-title">Cambios en esta política</h2>
+    <p>
+      Si una versión futura cambia los permisos o la forma en que guarda datos, esta página se actualiza
+      con su fecha nueva.
+    </p>
+  </section>
+</BaseLayout>
+
+<style>
+  .page-head { margin-bottom: var(--space-3); }
+  .lead { margin: 0 0 var(--space-2); color: var(--muted); font-size: 1.125rem; }
+  .meta { margin: 0; color: var(--muted); font-family: var(--font-mono); font-size: 0.875rem; }
+  section + section { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+  .table-wrap { overflow-x: auto; margin-block: var(--space-2) var(--space-3); }
+  .perms { width: 100%; border-collapse: collapse; }
+  .perms caption { margin-bottom: var(--space-2); color: var(--muted); font-size: 0.875rem; text-align: left; }
+  .perms th, .perms td { padding: var(--space-2); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .perms thead th { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+  .perms tbody th { font-weight: 400; }
+  .perms code { font-family: var(--font-mono); font-size: 0.8125rem; overflow-wrap: anywhere; }
+</style>
