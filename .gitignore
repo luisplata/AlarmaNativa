@@ -24,3 +24,8 @@ captures/
 *.p12
 key.properties
 keystore.properties
+
+# Web (Astro)
+web/node_modules
+web/dist
+web/.astro
