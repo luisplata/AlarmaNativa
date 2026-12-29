@@ -1,0 +1,488 @@
+package com.alarmanativa.app.ui
+
+import com.alarmanativa.app.alarm.AlarmScheduler
+import com.alarmanativa.app.alarm.Trigger
+import com.alarmanativa.app.alarm.TriggerCoordinator
+import com.alarmanativa.app.alarm.TriggerError
+import com.alarmanativa.app.alarm.TriggerKind
+import com.alarmanativa.app.data.TriggerStore
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModelTest {
+
+    private val buenosAires = ZoneId.of("America/Argentina/Buenos_Aires")
+
+    /** 10:00 del 2026-03-10 en Buenos Aires (UTC-3). */
+    private val now = Instant.parse("2026-03-10T13:00:00Z")
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun TestScope.newViewModel(
+        store: TriggerStore,
+        scheduler: RecordingScheduler,
+    ): AppViewModel {
+        val coordinator = TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
+        val viewModel = AppViewModel(store, coordinator)
+        // Mantiene suscripto uiState (StateFlow con WhileSubscribed) durante todo el test.
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        return viewModel
+    }
+
+    // ---- estado inicial y navegación ----
+
+    @Test
+    fun `starts on home with every persisted trigger`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+        val timer = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300)
+        val viewModel = newViewModel(InMemoryTriggerStore(listOf(alarm, timer)), RecordingScheduler())
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(alarm, timer), state.triggers)
+        assertEquals(Screen.Home, state.screen)
+        assertNull(state.editError)
+        assertTrue(state.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `startNewAlarm opens a blank editor and editAlarm opens the existing one`() = runTest {
+        val viewModel = newViewModel(InMemoryTriggerStore(), RecordingScheduler())
+
+        viewModel.startNewAlarm()
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+
+        viewModel.editAlarm("a1")
+        assertEquals(Screen.EditAlarm(alarmId = "a1"), viewModel.uiState.value.screen)
+    }
+
+    @Test
+    fun `closeEditor returns home and clears the validation error`() = runTest {
+        val viewModel = newViewModel(InMemoryTriggerStore(), RecordingScheduler())
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "x".repeat(61))
+        advanceUntilIdle()
+        assertEquals(TriggerError.LABEL_TOO_LONG.message, viewModel.uiState.value.editError)
+
+        viewModel.closeEditor()
+
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertNull(viewModel.uiState.value.editError)
+    }
+
+    // ---- guardar alarma ----
+
+    @Test
+    fun `saveAlarm persists a new enabled alarm, schedules it and returns home`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 30, label = "  Levantarme  ")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(TriggerKind.ALARM, saved.kind)
+        assertEquals(7, saved.hour)
+        assertEquals(30, saved.minute)
+        assertEquals("Levantarme", saved.label)
+        assertTrue(saved.enabled)
+        // 07:30 local ya pasó (son las 10:00) → mañana 07:30 en Buenos Aires = 10:30 UTC.
+        assertEquals(
+            mapOf(saved.id to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertNull(viewModel.uiState.value.editError)
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `saveAlarm accepts an empty label and stores it blank`() = runTest {
+        val store = InMemoryTriggerStore()
+        val viewModel = newViewModel(store, RecordingScheduler())
+
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "   ")
+        advanceUntilIdle()
+
+        assertEquals("", store.current().single().label)
+    }
+
+    @Test
+    fun `saveAlarm updates the edited alarm keeping its id and enabled state`() = runTest {
+        val original = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, label = "Vieja")
+        val store = InMemoryTriggerStore(listOf(original))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm(alarmId = "a1", hour = 8, minute = 15, label = "Nueva")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals("a1", saved.id)
+        assertEquals(8, saved.hour)
+        assertEquals(15, saved.minute)
+        assertEquals("Nueva", saved.label)
+        assertTrue(saved.enabled)
+        // 08:15 local ya pasó (son las 10:00) → mañana 08:15 en Buenos Aires = 11:15 UTC.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T11:15:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+    }
+
+    @Test
+    fun `saveAlarm of an alarm edited to a later time today schedules it for today`() = runTest {
+        val original = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, label = "")
+        val store = InMemoryTriggerStore(listOf(original))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm(alarmId = "a1", hour = 11, minute = 45, label = "")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals("a1", saved.id)
+        // 11:45 local todavía no pasó (son las 10:00) → hoy 11:45 en Buenos Aires = 14:45 UTC.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-10T14:45:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+    }
+
+    @Test
+    fun `saveAlarm of a disabled alarm keeps it disabled and only cancels its registration`() = runTest {
+        val disabled = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, enabled = false)
+        val store = InMemoryTriggerStore(listOf(disabled))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm(alarmId = "a1", hour = 9, minute = 0, label = "")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(9, saved.hour)
+        assertFalse(saved.enabled)
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+    }
+
+    // ---- validación ----
+
+    @Test
+    fun `saveAlarm rejects a label longer than 60 characters without persisting`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "x".repeat(61))
+        advanceUntilIdle()
+
+        assertEquals(TriggerError.LABEL_TOO_LONG.message, viewModel.uiState.value.editError)
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `saveAlarm rejects an invalid minute without persisting`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 75, label = "Tarde")
+        advanceUntilIdle()
+
+        assertEquals(TriggerError.INVALID_MINUTE.message, viewModel.uiState.value.editError)
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `saveAlarm rejects an invalid hour without persisting`() = runTest {
+        val store = InMemoryTriggerStore()
+        val viewModel = newViewModel(store, RecordingScheduler())
+
+        viewModel.saveAlarm(alarmId = null, hour = 24, minute = 0, label = "")
+
+        assertEquals(TriggerError.INVALID_HOUR.message, viewModel.uiState.value.editError)
+        assertTrue(store.current().isEmpty())
+    }
+
+    @Test
+    fun `a valid save clears the previous validation error`() = runTest {
+        val store = InMemoryTriggerStore()
+        val viewModel = newViewModel(store, RecordingScheduler())
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "x".repeat(61))
+        advanceUntilIdle()
+        assertEquals(TriggerError.LABEL_TOO_LONG.message, viewModel.uiState.value.editError)
+
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "Corta")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.editError)
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertEquals("Corta", store.current().single().label)
+    }
+
+    @Test
+    fun `saveAlarm for an alarm that no longer exists returns home without persisting`() = runTest {
+        val store = InMemoryTriggerStore()
+        val viewModel = newViewModel(store, RecordingScheduler())
+
+        viewModel.editAlarm("desaparecida")
+        viewModel.saveAlarm(alarmId = "desaparecida", hour = 7, minute = 0, label = "Fantasma")
+        advanceUntilIdle()
+
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertNull(viewModel.uiState.value.editError)
+        assertTrue(store.current().isEmpty())
+    }
+
+    // ---- guardado cuando el sistema no puede programar ----
+
+    @Test
+    fun `saveAlarm keeps the trigger and flags it when exact alarms are not allowed`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler(allowed = false)
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "")
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(setOf(saved.id), viewModel.uiState.value.unschedulableIds)
+        assertNull(viewModel.uiState.value.editError)
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `saving a valid alarm clears its unschedulable flag`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler(allowed = false)
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(alarmId = null, hour = 7, minute = 0, label = "Temprano")
+        advanceUntilIdle()
+        val id = store.current().single().id
+        assertEquals(setOf(id), viewModel.uiState.value.unschedulableIds)
+
+        scheduler.allowed = true
+        viewModel.editAlarm(id)
+        viewModel.saveAlarm(alarmId = id, hour = 8, minute = 0, label = "Temprano")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+        assertEquals(
+            Instant.parse("2026-03-11T11:00:00Z").toEpochMilli(),
+            scheduler.scheduled[id],
+        )
+    }
+
+    // ---- activar / desactivar ----
+
+    @Test
+    fun `setAlarmEnabled disables the alarm and cancels its registration`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.setAlarmEnabled("a1", false)
+        advanceUntilIdle()
+
+        assertFalse(store.current().single().enabled)
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `setAlarmEnabled enables the alarm and schedules its next fire`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, enabled = false)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.setAlarmEnabled("a1", true)
+        advanceUntilIdle()
+
+        assertTrue(store.current().single().enabled)
+        // 07:00 local ya pasó → mañana 07:00 en Buenos Aires = 10:00 UTC.
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `setAlarmEnabled flags the alarm when the system cannot schedule it`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0, enabled = false)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val viewModel = newViewModel(store, RecordingScheduler(allowed = false))
+
+        viewModel.setAlarmEnabled("a1", true)
+        advanceUntilIdle()
+
+        assertTrue(store.current().single().enabled)
+        assertEquals(setOf("a1"), viewModel.uiState.value.unschedulableIds)
+    }
+
+    @Test
+    fun `setAlarmEnabled ignores an unknown id`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.setAlarmEnabled("no-existe", true)
+        advanceUntilIdle()
+
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    // ---- eliminar ----
+
+    @Test
+    fun `deleteAlarm removes the alarm, cancels its registration and leaves its editor`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.deleteAlarm("a1")
+        advanceUntilIdle()
+
+        assertTrue(store.current().isEmpty())
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(Screen.Home, viewModel.uiState.value.screen)
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `deleteAlarm keeps the editor open when another alarm is being edited`() = runTest {
+        val first = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val second = Trigger(id = "a2", kind = TriggerKind.ALARM, hour = 8, minute = 0)
+        val store = InMemoryTriggerStore(listOf(first, second))
+        val viewModel = newViewModel(store, RecordingScheduler())
+
+        viewModel.editAlarm("a1")
+        viewModel.deleteAlarm("a2")
+        advanceUntilIdle()
+
+        assertEquals(listOf(first), store.current())
+        assertEquals(Screen.EditAlarm(alarmId = "a1"), viewModel.uiState.value.screen)
+    }
+
+    // ---- fakes ----
+
+    private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : TriggerStore {
+        private val state = MutableStateFlow(initial)
+
+        override val triggers: Flow<List<Trigger>> = state
+
+        override suspend fun upsert(trigger: Trigger) {
+            if (trigger.validate() != null) return
+            state.update { list ->
+                if (list.any { it.id == trigger.id }) {
+                    list.map { if (it.id == trigger.id) trigger else it }
+                } else {
+                    list + trigger
+                }
+            }
+        }
+
+        override suspend fun delete(id: String) {
+            state.update { list -> list.filterNot { it.id == id } }
+        }
+
+        override suspend fun setEnabled(id: String, enabled: Boolean) {
+            state.update { list -> list.map { if (it.id == id) it.copy(enabled = enabled) else it } }
+        }
+
+        override suspend fun get(id: String): Trigger? = state.value.firstOrNull { it.id == id }
+
+        override suspend fun completeFire(id: String) {
+            state.update { list ->
+                when (val target = list.firstOrNull { it.id == id }) {
+                    null -> list
+                    else -> when (target.kind) {
+                        TriggerKind.ALARM -> list.map {
+                            if (it.id == id) it.copy(enabled = false) else it
+                        }
+
+                        TriggerKind.TIMER -> list.filterNot { it.id == id }
+                    }
+                }
+            }
+        }
+
+        fun current(): List<Trigger> = state.value
+    }
+
+    private class RecordingScheduler(var allowed: Boolean = true) : AlarmScheduler {
+        val scheduled = mutableMapOf<String, Long>()
+        val cancelled = mutableListOf<String>()
+
+        override fun canScheduleExact(): Boolean = allowed
+
+        override fun schedule(triggerId: String, fireAtEpochMs: Long): Boolean {
+            if (!allowed) return false
+            scheduled[triggerId] = fireAtEpochMs
+            return true
+        }
+
+        override fun cancel(triggerId: String) {
+            cancelled += triggerId
+            scheduled.remove(triggerId)
+        }
+    }
+}
