@@ -1,0 +1,42 @@
+---
+import ActionLink from './ActionLink.astro';
+import { site } from '../consts/site';
+import { resolveHref, withBase } from '../lib/links';
+
+// A route is "current" when the built pathname (base included) matches its resolved href.
+const pathname = Astro.url.pathname;
+const sections = [
+  { label: 'Funciones', href: resolveHref(site.links.funciones) },
+  { label: 'Descargas', href: resolveHref(site.links.descargas) },
+];
+---
+
+<header class="site-header shell">
+  <a class="brand" href={withBase('/')} translate="no">{site.name}</a>
+  <nav aria-label="Principal">
+    {
+      sections.map(({ label, href }) =>
+        href ? (
+          <a href={href} aria-current={pathname === href ? 'page' : undefined}>
+            {label}
+          </a>
+        ) : (
+          <span class="is-pending" data-status="pending">
+            {label}: Próximamente
+          </span>
+        ),
+      )
+    }
+    <ActionLink link={site.links.repo} label="GitHub" />
+  </nav>
+</header>
+
+<style>
+  .shell { width: min(100% - 2rem, var(--page)); margin-inline: auto; }
+  .site-header { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; justify-content: space-between; padding-block: var(--space-3); }
+  .brand { color: var(--text); font-weight: 700; letter-spacing: -0.01em; text-decoration: none; }
+  .brand:hover { color: var(--accent); }
+  .site-header nav { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  .site-header nav a[aria-current="page"] { color: var(--text); font-weight: 650; text-decoration: none; }
+  .is-pending { color: var(--signal); }
+</style>

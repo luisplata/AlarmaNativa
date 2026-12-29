@@ -1,0 +1,31 @@
+---
+// The hero clock rolls its last digit 07:04 -> 07:05 once on load, CSS only.
+// With prefers-reduced-motion it stays on 07:05. "Descartar" is part of the picture
+// (the real ringing screen), not a control: plain span, hidden from assistive tech.
+---
+
+<div class="hero-clock">
+  <p class="clock" role="img" aria-label="07:05">
+    <span aria-hidden="true">07:0</span>
+    <span class="roll" aria-hidden="true">
+      <span class="reel"><span>4</span><span>5</span></span>
+    </span>
+  </p>
+  <span class="dismiss" aria-hidden="true">Descartar</span>
+</div>
+
+<style>
+  .hero-clock { display: grid; justify-items: start; gap: var(--space-2); }
+  .clock { display: flex; margin: 0; color: var(--accent); font-family: var(--font-mono); font-size: clamp(6rem, 22vw, 18rem); font-weight: 700; line-height: 1; letter-spacing: -0.04em; }
+  .roll { display: inline-block; height: 1em; overflow: hidden; }
+  .reel { display: flex; flex-direction: column; animation: tick 500ms cubic-bezier(0.2, 0.7, 0.2, 1) 250ms both; }
+  .reel span { display: block; height: 1em; line-height: 1; }
+  .dismiss { display: inline-flex; align-items: center; min-height: 3rem; padding: 0.65rem 1.75rem; border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); font-weight: 650; }
+  @keyframes tick {
+    from { transform: translateY(0); }
+    to { transform: translateY(-50%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reel { animation: none; transform: translateY(-50%); }
+  }
+</style>
