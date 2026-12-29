@@ -25,8 +25,8 @@ export interface SiteConfig {
 // Internal links are stored as routes without the base path (e.g. '/privacidad/').
 // Destinations that do not exist yet stay PENDING until confirmed:
 //   playStore -> https://play.google.com/store/apps/details?id=com.bellseboss.alarma
-// Releases points at /releases/latest, which redirects to the newest tag (v1.0 today:
-// an .aab-only release, not installable on a phone).
+// Releases points at /releases/latest, which redirects to the newest tag (v1.1.0 today:
+// AAB + signed APK).
 export const site: SiteConfig = {
   name: 'AlarmaNativa',
   lang: 'es',
