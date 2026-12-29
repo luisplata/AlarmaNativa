@@ -8,8 +8,9 @@ import com.bellseboss.alarma.MainActivity
 
 /**
  * Intents y [PendingIntent] que conectan el timbre con la UI: abren [MainActivity] en la
- * pantalla de timbre (`alarmanativa://ringing/{id}`) y descartan desde la notificación
- * ([RingingService] `ACTION_DISMISS`).
+ * pantalla de timbre (`alarmanativa://ringing/{id}`), detienen desde la notificación
+ * ([RingingService] `ACTION_DISMISS`) y, para alarmas, posponen 10 minutos
+ * ([RingingService] `ACTION_SNOOZE`).
  *
  * Cada PendingIntent es inmutable y lleva una URI `data` propia por trigger y acción, así el
  * timbre de un trigger nunca pisa el intent de otro.
@@ -49,12 +50,21 @@ object RingingIntents {
             PENDING_INTENT_FLAGS,
         )
 
-    /** PendingIntent de la acción "Descartar" de la notificación: se entrega a [RingingService]. */
+    /** PendingIntent de la acción "Detener" de la notificación: se entrega a [RingingService]. */
     fun dismissPendingIntent(context: Context, triggerId: String): PendingIntent =
         PendingIntent.getService(
             context,
             REQUEST_DISMISS,
             RingingService.dismissIntent(context, triggerId),
+            PENDING_INTENT_FLAGS,
+        )
+
+    /** PendingIntent de la acción "Posponer 10 min" de la notificación: se entrega a [RingingService]. */
+    fun snoozePendingIntent(context: Context, triggerId: String): PendingIntent =
+        PendingIntent.getService(
+            context,
+            REQUEST_SNOOZE,
+            RingingService.snoozeIntent(context, triggerId),
             PENDING_INTENT_FLAGS,
         )
 
@@ -69,6 +79,7 @@ object RingingIntents {
     private const val URI_RINGING = "ringing"
     private const val REQUEST_OPEN_RINGING = 10
     private const val REQUEST_DISMISS = 11
+    private const val REQUEST_SNOOZE = 12
     private val PENDING_INTENT_FLAGS =
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 }

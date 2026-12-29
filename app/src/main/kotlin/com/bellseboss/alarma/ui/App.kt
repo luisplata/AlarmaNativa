@@ -60,6 +60,7 @@ fun App(
         onStartTimer = viewModel::startTimer,
         onCancelTimer = viewModel::cancelTimer,
         onDismissRinging = viewModel::dismissRinging,
+        onSnoozeRinging = viewModel::snoozeRinging,
         onPermissionResult = viewModel::refresh,
         modifier = modifier,
     )
@@ -82,6 +83,7 @@ fun AppContent(
     onStartTimer: (durationSeconds: Long, label: String) -> Unit,
     onCancelTimer: (String) -> Unit,
     onDismissRinging: () -> Unit,
+    onSnoozeRinging: () -> Unit,
     onPermissionResult: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -91,8 +93,9 @@ fun AppContent(
                 state.triggers.firstOrNull { it.id == id }
             }
             if (ringingTrigger != null) {
-                // El timbre tapa cualquier pantalla; Atrás también descarta.
+                // El timbre tapa cualquier pantalla; Atrás también detiene ("Detener").
                 BackHandler(onBack = onDismissRinging)
+                val isAlarm = ringingTrigger.kind == TriggerKind.ALARM
                 val defaultLabel = stringResource(
                     if (ringingTrigger.kind == TriggerKind.TIMER) {
                         R.string.timer_default_label
@@ -103,7 +106,9 @@ fun AppContent(
                 key(ringingTrigger.id) {
                     RingingScreen(
                         label = ringingTrigger.label.ifBlank { defaultLabel },
+                        isAlarm = isAlarm,
                         onDismiss = onDismissRinging,
+                        onSnooze = onSnoozeRinging,
                     )
                 }
             } else {
@@ -181,6 +186,7 @@ private fun AppPreview() {
         onStartTimer = { _, _ -> },
         onCancelTimer = {},
         onDismissRinging = {},
+        onSnoozeRinging = {},
         onPermissionResult = {},
     )
 }
@@ -211,6 +217,7 @@ private fun AppTimerPreview() {
         onStartTimer = { _, _ -> },
         onCancelTimer = {},
         onDismissRinging = {},
+        onSnoozeRinging = {},
         onPermissionResult = {},
     )
 }
@@ -235,6 +242,32 @@ private fun AppRingingPreview() {
         onStartTimer = { _, _ -> },
         onCancelTimer = {},
         onDismissRinging = {},
+        onSnoozeRinging = {},
+        onPermissionResult = {},
+    )
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AppRingingTimerPreview() {
+    AppContent(
+        state = UiState(
+            triggers = listOf(
+                Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300, label = "Pizza"),
+            ),
+            ringingId = "t1",
+        ),
+        onAddAlarm = {},
+        onEditAlarm = {},
+        onToggleAlarm = { _, _ -> },
+        onSaveAlarm = { _, _, _, _ -> },
+        onDeleteAlarm = {},
+        onCloseEditor = {},
+        onSelectTab = {},
+        onStartTimer = { _, _ -> },
+        onCancelTimer = {},
+        onDismissRinging = {},
+        onSnoozeRinging = {},
         onPermissionResult = {},
     )
 }

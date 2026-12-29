@@ -517,7 +517,6 @@ class TriggerCoordinatorTest {
 
         assertTrue(unschedulable.isEmpty())
         assertEquals(mapOf("t1" to now.toEpochMilli()), scheduler.scheduled)
-        assertTrue(store.completedFires.isEmpty())
         assertEquals(listOf(timer), store.current())
     }
 
@@ -536,7 +535,6 @@ class TriggerCoordinatorTest {
 
         assertTrue(unschedulable.isEmpty())
         assertEquals(mapOf("t1" to now.toEpochMilli()), scheduler.scheduled)
-        assertTrue(store.completedFires.isEmpty())
         assertEquals(listOf(timer), store.current())
     }
 
@@ -590,7 +588,6 @@ class TriggerCoordinatorTest {
 
         assertEquals(setOf("t1"), unschedulable)
         assertTrue(scheduler.scheduled.isEmpty())
-        assertTrue(store.completedFires.isEmpty())
         assertEquals(listOf(timer), store.current())
     }
 
@@ -1410,7 +1407,6 @@ class TriggerCoordinatorTest {
 private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : TriggerStore {
 
     private val state = MutableStateFlow(initial)
-    val completedFires = mutableListOf<String>()
     val deleted = mutableListOf<String>()
 
     override val triggers: Flow<List<Trigger>> = state
@@ -1444,17 +1440,6 @@ private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : Trigg
         if (transformed.id != id || transformed.validate() != null) return null
         state.update { list -> list.map { if (it.id == id) transformed else it } }
         return transformed
-    }
-
-    override suspend fun completeFire(id: String) {
-        completedFires += id
-        state.update { list ->
-            val target = list.firstOrNull { it.id == id } ?: return@update list
-            when (target.kind) {
-                TriggerKind.ALARM -> list.map { if (it.id == id) it.copy(enabled = false) else it }
-                TriggerKind.TIMER -> list.filterNot { it.id == id }
-            }
-        }
     }
 }
 

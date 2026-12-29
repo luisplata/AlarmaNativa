@@ -48,6 +48,9 @@ class AppContainer(context: Context) {
                 onDismissRinging = { triggerId ->
                     RingingService.requestDismiss(appContext, triggerId)
                 },
+                onSnoozeRinging = { triggerId ->
+                    RingingService.requestSnooze(appContext, triggerId)
+                },
             )
         }
     }
