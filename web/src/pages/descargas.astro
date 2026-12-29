@@ -27,16 +27,21 @@ const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZon
     {
       releases.length === 0 ? (
         <div class="empty">
-          <p class="empty-title">Todavía no hay una versión publicada.</p>
+          <p class="empty-title">Todavía no hay una versión instalable para descargar.</p>
           <p>
-            La app está en desarrollo. El código y el historial de compilaciones ya están en{' '}
+            En GitHub ya hay un release, pero trae solo el paquete <code translate="no">.aab</code>{' '}
+            que se sube a Google Play. Ese archivo no se instala en el teléfono: para bajar la app
+            hace falta un APK o la ficha en Google Play.
+          </p>
+          <p>
+            El código y el historial de compilaciones ya están en{' '}
             <ActionLink link={site.links.repo} label="GitHub" /> y{' '}
             <ActionLink link={site.links.actions} label="Actions" />, y podés abrir un{' '}
             <ActionLink link={site.links.issues} label="issue" /> si querés preguntar algo.
           </p>
           <p>
-            Cuando se publique la primera versión, la vas a encontrar acá con su número, su fecha, sus
-            notas y el enlace de descarga.
+            Cuando se publique una versión instalable, la vas a encontrar acá con su número, su
+            fecha, sus notas y el enlace de descarga.
           </p>
         </div>
       ) : (
@@ -80,7 +85,7 @@ const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZon
         <ActionLink
           link={site.links.releases}
           label="Ver releases en GitHub"
-          pendingLabel="Ver releases en GitHub: Próximamente"
+          pendingLabel="Ver releases en GitHub: todavía sin versión instalable"
         />
       </li>
     </ul>
