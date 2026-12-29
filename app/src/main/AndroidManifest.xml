@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Alarmas exactas: USE_EXACT_ALARM (API 33+) se concede automáticamente; en API 31-32 se
+         declara SCHEDULE_EXACT_ALARM. Igual siempre se verifica canScheduleExactAlarms(). -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+
     <application
         android:name=".AlarmaApp"
         android:allowBackup="true"
