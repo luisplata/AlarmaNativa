@@ -15,7 +15,7 @@ export interface SiteConfig {
 // Single source of truth for every external URL in the site.
 // Internal links are stored as routes without the base path (e.g. '/privacidad/').
 // Destinations that do not exist yet stay PENDING until confirmed:
-//   playStore -> https://play.google.com/store/apps/details?id=com.alarmanativa.app
+//   playStore -> https://play.google.com/store/apps/details?id=com.bellseboss.alarma
 //   releases  -> https://github.com/luisplata/AlarmaNativa/releases/latest
 export const site: SiteConfig = {
   name: 'AlarmaNativa',
@@ -23,7 +23,7 @@ export const site: SiteConfig = {
   tagline: 'La hora que llega',
   description:
     'Alarmas y temporalizador sin internet, sin cuentas y sin que tengas que abrir la app.',
-  androidPackage: 'com.alarmanativa.app',
+  androidPackage: 'com.bellseboss.alarma',
   minSdk: 26,
   links: {
     repo: live('https://github.com/luisplata/AlarmaNativa'),
