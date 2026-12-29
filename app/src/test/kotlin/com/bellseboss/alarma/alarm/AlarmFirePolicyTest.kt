@@ -20,7 +20,7 @@ class AlarmFirePolicyTest {
         minute: Int = 30,
         repeat: AlarmRepeat = AlarmRepeat.Daily,
         snoozedUntilEpochMs: Long? = null,
-        lastHandled: Long? = null,
+        lastHandledOccurrenceEpochMs: Long? = null,
         enabled: Boolean = true,
     ): Trigger = Trigger(
         id = "a1",
@@ -29,7 +29,7 @@ class AlarmFirePolicyTest {
         minute = minute,
         repeat = repeat,
         snoozedUntilEpochMs = snoozedUntilEpochMs,
-        lastHandledOccurrenceEpochMs = lastHandled,
+        lastHandledOccurrenceEpochMs = lastHandledOccurrenceEpochMs,
         enabled = enabled,
     )
 
@@ -68,12 +68,12 @@ class AlarmFirePolicyTest {
         assertEquals(previous, AlarmFirePolicy.handledMark(alarm(), now, buenosAires))
         assertEquals(
             previous,
-            AlarmFirePolicy.handledMark(alarm(lastHandled = previous), now, buenosAires),
+            AlarmFirePolicy.handledMark(alarm(lastHandledOccurrenceEpochMs = previous), now, buenosAires),
         )
         val later = localMs("2026-03-10T08:00")
         assertEquals(
             later,
-            AlarmFirePolicy.handledMark(alarm(lastHandled = later), now, buenosAires),
+            AlarmFirePolicy.handledMark(alarm(lastHandledOccurrenceEpochMs = later), now, buenosAires),
         )
     }
 
@@ -394,7 +394,7 @@ class AlarmFirePolicyTest {
     fun `disables date already handled`() {
         val handled = alarm(
             repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 10)),
-            lastHandled = localMs("2026-03-10T07:30"),
+            lastHandledOccurrenceEpochMs = localMs("2026-03-10T07:30"),
         )
 
         assertEquals(
