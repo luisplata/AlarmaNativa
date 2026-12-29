@@ -9,19 +9,31 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.alarmanativa.app.R
 import com.alarmanativa.app.alarm.Trigger
 import com.alarmanativa.app.alarm.TriggerKind
 import com.alarmanativa.app.ui.theme.AlarmaNativaTheme
 
 /**
  * Raíz de la UI: conecta [AppViewModel] con [AppContent]. Sin librería de navegación: el campo
- * [UiState.screen] decide qué pantalla se muestra.
+ * [UiState.screen] decide qué pantalla se muestra y [UiState.ringingId] tiene prioridad (pantalla
+ * de timbre).
+ *
+ * [onRingingChange] avisa a la Activity cuándo hay un timbre visible, para dejar la ventana
+ * sobre el bloqueo y con la pantalla encendida sólo en ese caso.
  */
 @Composable
-fun App(viewModel: AppViewModel, modifier: Modifier = Modifier) {
+fun App(
+    viewModel: AppViewModel,
+    modifier: Modifier = Modifier,
+    onRingingChange: (Boolean) -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val ringing = state.ringingId != null
+    LaunchedEffect(ringing) { onRingingChange(ringing) }
     AppContent(
         state = state,
         onAddAlarm = viewModel::startNewAlarm,
@@ -30,11 +42,15 @@ fun App(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         onSaveAlarm = viewModel::saveAlarm,
         onDeleteAlarm = viewModel::deleteAlarm,
         onCloseEditor = viewModel::closeEditor,
+        onDismissRinging = viewModel::dismissRinging,
         modifier = modifier,
     )
 }
 
-/** Theme, cambio de pantalla por estado y manejo del botón Atrás. Composable sin estado propio. */
+/**
+ * Theme, cambio de pantalla por estado, overlay del timbre y manejo del botón Atrás.
+ * Composable sin estado propio.
+ */
 @Composable
 fun AppContent(
     state: UiState,
@@ -44,41 +60,57 @@ fun AppContent(
     onSaveAlarm: (alarmId: String?, hour: Int, minute: Int, label: String) -> Unit,
     onDeleteAlarm: (String) -> Unit,
     onCloseEditor: () -> Unit,
+    onDismissRinging: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AlarmaNativaTheme {
         Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            when (val screen = state.screen) {
-                is Screen.Home -> AlarmsScreen(
-                    alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
-                    onAddAlarm = onAddAlarm,
-                    onEditAlarm = onEditAlarm,
-                    onToggleAlarm = onToggleAlarm,
-                )
+            val ringingTrigger = state.ringingId?.let { id ->
+                state.triggers.firstOrNull { it.id == id }
+            }
+            if (ringingTrigger != null) {
+                // El timbre tapa cualquier pantalla; Atrás también descarta.
+                BackHandler(onBack = onDismissRinging)
+                val defaultLabel = stringResource(R.string.alarms_default_label)
+                key(ringingTrigger.id) {
+                    RingingScreen(
+                        label = ringingTrigger.label.ifBlank { defaultLabel },
+                        onDismiss = onDismissRinging,
+                    )
+                }
+            } else {
+                when (val screen = state.screen) {
+                    is Screen.Home -> AlarmsScreen(
+                        alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
+                        onAddAlarm = onAddAlarm,
+                        onEditAlarm = onEditAlarm,
+                        onToggleAlarm = onToggleAlarm,
+                    )
 
-                is Screen.EditAlarm -> {
-                    val existing = screen.alarmId?.let { id ->
-                        state.triggers.firstOrNull { it.kind == TriggerKind.ALARM && it.id == id }
-                    }
-                    if (screen.alarmId == null || existing != null) {
-                        BackHandler(onBack = onCloseEditor)
-                        key(screen.alarmId) {
-                            AlarmEditScreen(
-                                alarmId = screen.alarmId,
-                                initialHour = existing?.hour ?: DEFAULT_ALARM_HOUR,
-                                initialMinute = existing?.minute ?: DEFAULT_ALARM_MINUTE,
-                                initialLabel = existing?.label.orEmpty(),
-                                error = state.editError,
-                                onSave = { hour, minute, label ->
-                                    onSaveAlarm(screen.alarmId, hour, minute, label)
-                                },
-                                onBack = onCloseEditor,
-                                onDelete = existing?.let { alarm -> { onDeleteAlarm(alarm.id) } },
-                            )
+                    is Screen.EditAlarm -> {
+                        val existing = screen.alarmId?.let { id ->
+                            state.triggers.firstOrNull { it.kind == TriggerKind.ALARM && it.id == id }
                         }
-                    } else {
-                        // La alarma a editar ya no está en el store: volver al inicio.
-                        LaunchedEffect(screen.alarmId) { onCloseEditor() }
+                        if (screen.alarmId == null || existing != null) {
+                            BackHandler(onBack = onCloseEditor)
+                            key(screen.alarmId) {
+                                AlarmEditScreen(
+                                    alarmId = screen.alarmId,
+                                    initialHour = existing?.hour ?: DEFAULT_ALARM_HOUR,
+                                    initialMinute = existing?.minute ?: DEFAULT_ALARM_MINUTE,
+                                    initialLabel = existing?.label.orEmpty(),
+                                    error = state.editError,
+                                    onSave = { hour, minute, label ->
+                                        onSaveAlarm(screen.alarmId, hour, minute, label)
+                                    },
+                                    onBack = onCloseEditor,
+                                    onDelete = existing?.let { alarm -> { onDeleteAlarm(alarm.id) } },
+                                )
+                            }
+                        } else {
+                            // La alarma a editar ya no está en el store: volver al inicio.
+                            LaunchedEffect(screen.alarmId) { onCloseEditor() }
+                        }
                     }
                 }
             }
@@ -102,5 +134,26 @@ private fun AppPreview() {
         onSaveAlarm = { _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
+        onDismissRinging = {},
+    )
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AppRingingPreview() {
+    AppContent(
+        state = UiState(
+            triggers = listOf(
+                Trigger(id = "1", kind = TriggerKind.ALARM, hour = 7, minute = 30, label = "Levantarme"),
+            ),
+            ringingId = "1",
+        ),
+        onAddAlarm = {},
+        onEditAlarm = {},
+        onToggleAlarm = { _, _ -> },
+        onSaveAlarm = { _, _, _, _ -> },
+        onDeleteAlarm = {},
+        onCloseEditor = {},
+        onDismissRinging = {},
     )
 }

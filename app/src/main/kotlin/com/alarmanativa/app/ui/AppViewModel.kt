@@ -2,6 +2,8 @@ package com.alarmanativa.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.alarmanativa.app.alarm.PermissionChecker
+import com.alarmanativa.app.alarm.PermissionStatus
 import com.alarmanativa.app.alarm.Trigger
 import com.alarmanativa.app.alarm.TriggerCoordinator
 import com.alarmanativa.app.alarm.TriggerKind
@@ -9,6 +11,7 @@ import com.alarmanativa.app.data.TriggerStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -35,6 +38,10 @@ data class UiState(
     val editError: String? = null,
     /** Ids de triggers persistidos que el sistema no aceptó programar (sin permiso exacto o error). */
     val unschedulableIds: Set<String> = emptySet(),
+    /** Id del trigger que está sonando ahora; `null` si no hay timbre activo. */
+    val ringingId: String? = null,
+    /** Estado de los permisos de notificaciones y pantalla completa que muestra la UI. */
+    val permissionStatus: PermissionStatus = PermissionStatus(),
 )
 
 /**
@@ -45,24 +52,47 @@ data class UiState(
 class AppViewModel(
     private val store: TriggerStore,
     private val coordinator: TriggerCoordinator,
+    private val permissionChecker: PermissionChecker,
+    private val onDismissRinging: (String) -> Unit,
 ) : ViewModel() {
 
     private val screen = MutableStateFlow<Screen>(Screen.Home)
     private val editError = MutableStateFlow<String?>(null)
     private val unschedulableIds = MutableStateFlow<Set<String>>(emptySet())
+    private val ringingTriggerId = MutableStateFlow<String?>(null)
+    private val permissionStatus = MutableStateFlow(permissionChecker.current())
+
+    init {
+        // Si el trigger que está sonando deja de estar activo (por ejemplo, se descartó desde
+        // la notificación y RingingService lo completó), se cierra la pantalla de timbre.
+        viewModelScope.launch {
+            store.triggers.collect { triggers ->
+                val current = ringingTriggerId.value
+                if (current != null && triggers.none { it.id == current && it.enabled }) {
+                    ringingTriggerId.value = null
+                }
+            }
+        }
+    }
 
     val uiState: StateFlow<UiState> = combine(
         store.triggers,
         screen,
         editError,
         unschedulableIds,
-    ) { triggers, currentScreen, error, unschedulable ->
+        ringingTriggerId,
+    ) { triggers, currentScreen, error, unschedulable, requestedRingingId ->
         UiState(
             triggers = triggers,
             screen = currentScreen,
             editError = error,
             unschedulableIds = unschedulable,
+            ringingId = requestedRingingId?.takeIf { id ->
+                triggers.any { it.id == id && it.enabled }
+            },
         )
+    }.combine(permissionStatus) { state, permissions ->
+        state.copy(permissionStatus = permissions)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -148,6 +178,38 @@ class AppViewModel(
                 screen.value = Screen.Home
             }
         }
+    }
+
+    /**
+     * Muestra la pantalla de timbre para [triggerId] (llega desde el intent de MainActivity
+     * cuando un trigger dispara). Si el trigger ya no existe o está deshabilitado, se ignora.
+     */
+    fun ring(triggerId: String) {
+        viewModelScope.launch {
+            val trigger = store.get(triggerId)
+            if (trigger != null && trigger.enabled) {
+                ringingTriggerId.value = triggerId
+            }
+        }
+    }
+
+    /**
+     * Descarta el timbre en curso: cierra la pantalla, avisa al servicio del timbre para que
+     * corte el audio y retire la notificación, y completa el disparo (la alarma queda
+     * deshabilitada, el temporalizador se elimina). Sin timbre activo no hace nada.
+     */
+    fun dismissRinging() {
+        val triggerId = ringingTriggerId.value ?: return
+        ringingTriggerId.value = null
+        onDismissRinging(triggerId)
+        viewModelScope.launch {
+            store.completeFire(triggerId)
+        }
+    }
+
+    /** Relee el estado de los permisos (por ejemplo, al volver de pedir las notificaciones). */
+    fun refreshPermissions() {
+        permissionStatus.value = permissionChecker.current()
     }
 
     private companion object {
