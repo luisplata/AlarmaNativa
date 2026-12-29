@@ -13,9 +13,9 @@ class RepeatSummaryTest {
 
     private val labels = RepeatSummaryLabels(
         daily = "Todos los días",
-        everyNDays = "Cada %1$d días",
+        everyNDays = "Cada %1\$d días",
         weekdayShort = listOf("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"),
-        snoozedUntil = "Pospuesta hasta %1$s",
+        snoozedUntil = "Pospuesta hasta %1\$s",
     )
     private val buenosAires = ZoneId.of("America/Argentina/Buenos_Aires")
 
