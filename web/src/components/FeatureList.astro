@@ -1,0 +1,27 @@
+---
+import { getCollection } from 'astro:content';
+
+// Rows come from the collection only: adding or removing a .md changes the list.
+const features = (await getCollection('features')).sort((a, b) => a.data.order - b.data.order);
+---
+
+<ul class="feature-list" role="list">
+  {
+    features.map((feature) => (
+      <li class="feature" data-feature={feature.id}>
+        <h2>{feature.data.title}</h2>
+        <p>{feature.data.summary}</p>
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  .feature-list { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }
+  .feature { display: grid; gap: var(--space-1) var(--space-3); padding-block: var(--space-3); border-top: 1px solid var(--line); }
+  .feature h2 { margin: 0; font-size: 1.25rem; }
+  .feature p { margin: 0; color: var(--muted); }
+  @media (min-width: 40rem) {
+    .feature { grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); align-items: baseline; }
+  }
+</style>

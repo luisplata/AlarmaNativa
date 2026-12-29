@@ -1,0 +1,20 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import FeatureList from '../components/FeatureList.astro';
+---
+
+<BaseLayout
+  title="Funciones"
+  description="Lo que hace AlarmaNativa: alarmas y temporalizador con disparo exacto, timbre a pantalla completa y sin internet."
+>
+  <header class="page-head">
+    <h1>Funciones</h1>
+    <p class="lead">Esto es lo que hace la app hoy. Cada fila sale de un archivo de código del repositorio.</p>
+  </header>
+  <FeatureList />
+</BaseLayout>
+
+<style>
+  .page-head { margin-bottom: var(--space-3); }
+  .lead { margin: 0; color: var(--muted); font-size: 1.125rem; }
+</style>
