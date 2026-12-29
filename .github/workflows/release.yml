@@ -2,6 +2,16 @@ name: Release AAB
 
 on:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "Qué componente subir desde el último tag"
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
   push:
     tags:
       - "v*"
@@ -22,6 +32,38 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Run next-version tests
+        shell: bash
+        run: bash .github/scripts/next-version.test.sh
+
+      # Dispatch: next version from the highest valid tag + bump; fails if the
+      # tag already exists (local or origin) before spending time on the build.
+      # Tag push: the pushed tag must be a strict vX.Y.Z.
+      - name: Compute release version
+        id: version
+        shell: bash
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          SCRIPT=".github/scripts/next-version.sh"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            OUT="$(bash "$SCRIPT" from-tag "$GITHUB_REF_NAME")"
+          else
+            OUT="$(bash "$SCRIPT" compute "$BUMP")"
+            TAG="$(printf '%s\n' "$OUT" | sed -n 's/^tag=//p')"
+            if [ -z "$TAG" ]; then
+              echo "::error::next-version did not return a tag"
+              exit 1
+            fi
+            bash "$SCRIPT" check-tag "$TAG"
+          fi
+          printf '%s\n' "$OUT"
+          printf '%s\n' "$OUT" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6.3.0
@@ -75,11 +117,19 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew test bundleRelease assembleRelease --console=plain
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          ./gradlew test bundleRelease assembleRelease --console=plain \
+            -PappVersionName="$VERSION_NAME" -PappVersionCode="$VERSION_CODE"
 
       - name: Verify signature and bundle metadata
         id: verify
         shell: bash
+        env:
+          EXPECTED_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
           AAB="app/build/outputs/bundle/release/app-release.aab"
@@ -125,6 +175,14 @@ jobs:
           fi
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
             echo "::error::missing versionCode or versionName in the bundle manifest"
+            exit 1
+          fi
+          if [ -z "$EXPECTED_VERSION_NAME" ] || [ -z "$EXPECTED_VERSION_CODE" ]; then
+            echo "::error::computed version is missing (steps.version outputs are empty)"
+            exit 1
+          fi
+          if [ "$VERSION_NAME" != "$EXPECTED_VERSION_NAME" ] || [ "$VERSION_CODE" != "$EXPECTED_VERSION_CODE" ]; then
+            echo "::error::AAB version $VERSION_CODE/$VERSION_NAME does not match computed $EXPECTED_VERSION_CODE/$EXPECTED_VERSION_NAME"
             exit 1
           fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v${VERSION_NAME}" != "$GITHUB_REF_NAME" ]; then
@@ -214,29 +272,33 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Publish only after everything verified. A dispatch creates the tag on the
+      # built commit via `gh release create --target`; tags created with
+      # GITHUB_TOKEN do not trigger `push: tags` again. A tag push publishes or
+      # updates the release of its own tag (it never creates tags).
       - name: Publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.verify.outputs.version_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           DIST="$RUNNER_TEMP/release-assets"
           AAB="$DIST/AlarmaNativa-v${VERSION_NAME}.aab"
           APK="$DIST/AlarmaNativa-v${VERSION_NAME}.apk"
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            TAG="$GITHUB_REF_NAME"
-          else
-            TAG="v${VERSION_NAME}"
+          if [ -z "$TAG" ]; then
+            echo "::error::release tag is missing (steps.version outputs are empty)"
+            exit 1
           fi
           echo "Release tag: $TAG"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$AAB" "$APK" --clobber --repo "$GITHUB_REPOSITORY"
-          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            gh release create "$TAG" "$AAB" "$APK" --verify-tag \
-              --title "AlarmaNativa $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
-          else
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
             gh release create "$TAG" "$AAB" "$APK" --target "$GITHUB_SHA" \
+              --title "AlarmaNativa $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$AAB" "$APK" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$AAB" "$APK" --verify-tag \
               --title "AlarmaNativa $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
           fi
 

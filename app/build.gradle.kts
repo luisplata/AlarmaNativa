@@ -10,6 +10,18 @@ val signingEnv = listOf("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_
 val missingSigning = signingEnv.filterValues { it == null }.keys
 val hasReleaseSigning = missingSigning.isEmpty()
 
+// Version comes from -PappVersionName / -PappVersionCode (release.yml passes the
+// version computed from the tags). Local builds default to 1.0.0 / 1000000.
+val appVersionName = providers.gradleProperty("appVersionName").getOrElse("1.0.0")
+val appVersionCode = providers.gradleProperty("appVersionCode").getOrElse("1000000")
+require(Regex("""\d+\.\d+\.\d+""").matches(appVersionName)) {
+  "appVersionName inválido: '$appVersionName' (se espera X.Y.Z)"
+}
+val parsedVersionCode = appVersionCode.toIntOrNull()?.takeIf { it > 0 }
+requireNotNull(parsedVersionCode) {
+  "appVersionCode inválido: '$appVersionCode' (se espera entero positivo)"
+}
+
 android {
   namespace = "com.bellseboss.alarma"
   compileSdk = 37
@@ -17,8 +29,8 @@ android {
     applicationId = "com.bellseboss.alarma"
     minSdk = 26
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.0"
+    versionCode = parsedVersionCode
+    versionName = appVersionName
   }
 
   signingConfigs {
