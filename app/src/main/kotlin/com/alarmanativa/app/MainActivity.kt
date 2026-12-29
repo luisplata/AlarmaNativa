@@ -23,6 +23,9 @@ class MainActivity : ComponentActivity() {
     (application as AlarmaApp).container.appViewModelFactory
   }
 
+  /** `true` mientras la pantalla de timbre está visible en esta Activity. */
+  private var ringingVisible = false
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
@@ -30,7 +33,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       App(
         viewModel = appViewModel,
-        onRingingChange = ::applyRingingWindow,
+        onRingingChange = ::onRingingChange,
       )
     }
   }
@@ -41,10 +44,22 @@ class MainActivity : ComponentActivity() {
     handleRingingIntent(intent)
   }
 
+  override fun onStop() {
+    super.onStop()
+    // Si la Activity se va con un intent de timbre que no llegó a mostrarse, no deja la
+    // ventana habilitada sobre el bloqueo.
+    if (!ringingVisible) applyRingingWindow(false)
+  }
+
   private fun handleRingingIntent(intent: Intent?) {
     val triggerId = RingingIntents.ringingTriggerIdOf(intent) ?: return
     applyRingingWindow(true)
     appViewModel.ring(triggerId)
+  }
+
+  private fun onRingingChange(ringing: Boolean) {
+    ringingVisible = ringing
+    applyRingingWindow(ringing)
   }
 
   /** Ventana sobre el bloqueo y pantalla encendida: sólo con el timbre visible. */

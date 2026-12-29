@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -33,7 +36,18 @@ fun App(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ringing = state.ringingId != null
-    LaunchedEffect(ringing) { onRingingChange(ringing) }
+    // Avisa cuando el timbre pasa a verse y cuando termina; el estado inicial (sin timbre
+    // todavía derivado) no se reporta para no pisar el intent que abrió la Activity.
+    var ringingSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(ringing) {
+        if (ringing) {
+            ringingSeen = true
+            onRingingChange(true)
+        } else if (ringingSeen) {
+            ringingSeen = false
+            onRingingChange(false)
+        }
+    }
     AppContent(
         state = state,
         onAddAlarm = viewModel::startNewAlarm,
@@ -43,6 +57,7 @@ fun App(
         onDeleteAlarm = viewModel::deleteAlarm,
         onCloseEditor = viewModel::closeEditor,
         onDismissRinging = viewModel::dismissRinging,
+        onPermissionResult = viewModel::refreshPermissions,
         modifier = modifier,
     )
 }
@@ -61,6 +76,7 @@ fun AppContent(
     onDeleteAlarm: (String) -> Unit,
     onCloseEditor: () -> Unit,
     onDismissRinging: () -> Unit,
+    onPermissionResult: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AlarmaNativaTheme {
@@ -82,6 +98,8 @@ fun AppContent(
                 when (val screen = state.screen) {
                     is Screen.Home -> AlarmsScreen(
                         alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
+                        permissionStatus = state.permissionStatus,
+                        onPermissionResult = onPermissionResult,
                         onAddAlarm = onAddAlarm,
                         onEditAlarm = onEditAlarm,
                         onToggleAlarm = onToggleAlarm,
@@ -135,6 +153,7 @@ private fun AppPreview() {
         onDeleteAlarm = {},
         onCloseEditor = {},
         onDismissRinging = {},
+        onPermissionResult = {},
     )
 }
 
@@ -155,5 +174,6 @@ private fun AppRingingPreview() {
         onDeleteAlarm = {},
         onCloseEditor = {},
         onDismissRinging = {},
+        onPermissionResult = {},
     )
 }

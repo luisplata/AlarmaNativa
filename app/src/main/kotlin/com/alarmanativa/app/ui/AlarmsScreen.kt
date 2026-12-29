@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.alarmanativa.app.R
+import com.alarmanativa.app.alarm.PermissionStatus
 import com.alarmanativa.app.alarm.Trigger
 import com.alarmanativa.app.alarm.TriggerKind
 import com.alarmanativa.app.ui.theme.AlarmaNativaTheme
@@ -48,12 +49,15 @@ internal fun formatAlarmTime(hour: Int, minute: Int): String =
 /**
  * Lista de alarmas: hora y etiqueta de cada una, interruptor para activarla/desactivarla, toque
  * en la fila para editarla y botón para crear una nueva. Tocar una alarma abre el editor; el
- * interruptor sólo la activa o desactiva.
+ * interruptor sólo la activa o desactiva. Arriba se muestra [PermissionsCard] si falta algún
+ * permiso para que la alarma suene completa.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmsScreen(
     alarms: List<Trigger>,
+    permissionStatus: PermissionStatus,
+    onPermissionResult: () -> Unit,
     onAddAlarm: () -> Unit,
     onEditAlarm: (String) -> Unit,
     onToggleAlarm: (String, Boolean) -> Unit,
@@ -75,31 +79,46 @@ fun AlarmsScreen(
             }
         },
     ) { innerPadding ->
-        if (alarms.isEmpty()) {
-            EmptyAlarms(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(24.dp),
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = innerPadding.calculateTopPadding(),
-                    // Espacio extra para que el botón flotante no tape la última alarma.
-                    bottom = innerPadding.calculateBottomPadding() + 96.dp,
-                ),
-            ) {
-                items(items = alarms, key = { it.id }) { alarm ->
-                    AlarmRow(
-                        alarm = alarm,
-                        onEdit = { onEditAlarm(alarm.id) },
-                        onToggle = { enabled -> onToggleAlarm(alarm.id, enabled) },
-                    )
-                    HorizontalDivider()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding()),
+        ) {
+            if (permissionStatus.hasMissing) {
+                PermissionsCard(
+                    status = permissionStatus,
+                    onPermissionResult = onPermissionResult,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                )
+            }
+            if (alarms.isEmpty()) {
+                EmptyAlarms(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        // Espacio extra para que el botón flotante no tape la última alarma.
+                        bottom = innerPadding.calculateBottomPadding() + 96.dp,
+                    ),
+                ) {
+                    items(items = alarms, key = { it.id }) { alarm ->
+                        AlarmRow(
+                            alarm = alarm,
+                            onEdit = { onEditAlarm(alarm.id) },
+                            onToggle = { enabled -> onToggleAlarm(alarm.id, enabled) },
+                        )
+                        HorizontalDivider()
+                    }
                 }
             }
         }
@@ -191,6 +210,8 @@ private fun AlarmsScreenPreview() {
                 Trigger(id = "1", kind = TriggerKind.ALARM, hour = 7, minute = 30, label = "Levantarme"),
                 Trigger(id = "2", kind = TriggerKind.ALARM, hour = 9, minute = 0, enabled = false),
             ),
+            permissionStatus = PermissionStatus(),
+            onPermissionResult = {},
             onAddAlarm = {},
             onEditAlarm = {},
             onToggleAlarm = { _, _ -> },
@@ -204,6 +225,28 @@ private fun AlarmsScreenEmptyPreview() {
     AlarmaNativaTheme {
         AlarmsScreen(
             alarms = emptyList(),
+            permissionStatus = PermissionStatus(),
+            onPermissionResult = {},
+            onAddAlarm = {},
+            onEditAlarm = {},
+            onToggleAlarm = { _, _ -> },
+        )
+    }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AlarmsScreenMissingPermissionsPreview() {
+    AlarmaNativaTheme {
+        AlarmsScreen(
+            alarms = listOf(
+                Trigger(id = "1", kind = TriggerKind.ALARM, hour = 7, minute = 30, label = "Levantarme"),
+            ),
+            permissionStatus = PermissionStatus(
+                notificationsGranted = false,
+                fullScreenIntentGranted = false,
+            ),
+            onPermissionResult = {},
             onAddAlarm = {},
             onEditAlarm = {},
             onToggleAlarm = { _, _ -> },
