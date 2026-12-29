@@ -2,8 +2,10 @@ package com.bellseboss.alarma.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bellseboss.alarma.alarm.DismissOutcome
 import com.bellseboss.alarma.alarm.PermissionChecker
 import com.bellseboss.alarma.alarm.PermissionStatus
+import com.bellseboss.alarma.alarm.SnoozeOutcome
 import com.bellseboss.alarma.alarm.Trigger
 import com.bellseboss.alarma.alarm.TriggerCoordinator
 import com.bellseboss.alarma.alarm.TriggerKind
@@ -11,7 +13,6 @@ import com.bellseboss.alarma.data.TriggerStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -47,7 +48,12 @@ data class UiState(
     val editError: String? = null,
     /** Ids de triggers persistidos que el sistema no aceptó programar (sin permiso exacto o error). */
     val unschedulableIds: Set<String> = emptySet(),
-    /** Id del trigger que está sonando ahora; `null` si no hay timbre activo. */
+    /**
+     * Id del trigger que está sonando; `null` si no hay timbre activo. La pantalla de timbre
+     * sigue visible mientras el trigger persistido siga habilitado y conserve el posponer y la
+     * marca de ocurrencia atendida que tenía al empezar a sonar: detenerlo, posponerlo,
+     * eliminarlo o deshabilitarlo desde la pantalla o la notificación la cierra.
+     */
     val ringingId: String? = null,
     /** Estado de los permisos de alarma exacta, notificaciones y pantalla completa que muestra la UI. */
     val permissionStatus: PermissionStatus = PermissionStatus(),
@@ -70,49 +76,54 @@ class AppViewModel(
     private val coordinator: TriggerCoordinator,
     private val permissionChecker: PermissionChecker,
     private val onDismissRinging: (String) -> Unit,
+    private val onSnoozeRinging: (String) -> Unit,
 ) : ViewModel() {
+
+    /**
+     * Foto del trigger tomada cuando empezó a sonar: id, posponer y ocurrencia atendida. La
+     * pantalla de timbre se muestra mientras el trigger persistido siga habilitado y conserve
+     * esos mismos valores; cualquier acción (Detener, posponer, eliminar, deshabilitar) los
+     * cambia y la cierra, venga de la pantalla o de la notificación, sin IPC adicional.
+     */
+    private data class RingSession(
+        val triggerId: String,
+        val snoozedUntilEpochMs: Long?,
+        val lastHandledOccurrenceEpochMs: Long?,
+    )
 
     private val screen = MutableStateFlow<Screen>(Screen.Home())
     private val editError = MutableStateFlow<String?>(null)
     private val unschedulableIds = MutableStateFlow<Set<String>>(emptySet())
-    private val ringingTriggerId = MutableStateFlow<String?>(null)
+    private val ringSession = MutableStateFlow<RingSession?>(null)
     private val permissionStatus = MutableStateFlow(permissionChecker.current())
 
     /**
      * Id del timbre pedido por la Activity mientras se verifica contra el store. Evita que una
      * reconciliación en [refresh] (por ejemplo, al abrir la app desde la notificación de un
-     * temporalizador que acaba de vencer) reprograme o complete el trigger que está sonando.
+     * temporalizador que acaba de vencer) reprograme o elimine el trigger que está sonando.
      */
     private var pendingRingId: String? = null
-
-    init {
-        // Si el trigger que está sonando deja de estar activo (por ejemplo, se descartó desde
-        // la notificación y RingingService lo completó), se cierra la pantalla de timbre.
-        viewModelScope.launch {
-            store.triggers.collect { triggers ->
-                val current = ringingTriggerId.value
-                if (current != null && triggers.none { it.id == current && it.enabled }) {
-                    ringingTriggerId.value = null
-                }
-            }
-        }
-    }
 
     val uiState: StateFlow<UiState> = combine(
         store.triggers,
         screen,
         editError,
         unschedulableIds,
-        ringingTriggerId,
-    ) { triggers, currentScreen, error, unschedulable, requestedRingingId ->
+        ringSession,
+    ) { triggers, currentScreen, error, unschedulable, session ->
         UiState(
             triggers = triggers,
             screen = currentScreen,
             editError = error,
             unschedulableIds = unschedulable,
-            ringingId = requestedRingingId?.takeIf { id ->
-                triggers.any { it.id == id && it.enabled }
-            },
+            ringingId = session?.takeIf { ringing ->
+                triggers.any { trigger ->
+                    trigger.id == ringing.triggerId &&
+                        trigger.enabled &&
+                        trigger.snoozedUntilEpochMs == ringing.snoozedUntilEpochMs &&
+                        trigger.lastHandledOccurrenceEpochMs == ringing.lastHandledOccurrenceEpochMs
+                }
+            }?.triggerId,
             activeTimer = triggers
                 .filter { it.kind == TriggerKind.TIMER && it.enabled }
                 .minByOrNull { it.endsAtEpochMs ?: Long.MAX_VALUE },
@@ -256,13 +267,19 @@ class AppViewModel(
     /**
      * Muestra la pantalla de timbre para [triggerId] (llega desde el intent de MainActivity
      * cuando un trigger dispara). Si el trigger ya no existe o está deshabilitado, se ignora.
+     * Si está habilitado guarda la [RingSession] con su estado de posponer y ocurrencia
+     * atendida; la pantalla se mantiene visible mientras el store conserve esos valores.
      */
     fun ring(triggerId: String) {
         pendingRingId = triggerId
         viewModelScope.launch {
             val trigger = store.get(triggerId)
             if (trigger != null && trigger.enabled) {
-                ringingTriggerId.value = triggerId
+                ringSession.value = RingSession(
+                    triggerId = trigger.id,
+                    snoozedUntilEpochMs = trigger.snoozedUntilEpochMs,
+                    lastHandledOccurrenceEpochMs = trigger.lastHandledOccurrenceEpochMs,
+                )
             }
             if (pendingRingId == triggerId) {
                 pendingRingId = null
@@ -271,16 +288,47 @@ class AppViewModel(
     }
 
     /**
-     * Descarta el timbre en curso: cierra la pantalla, avisa al servicio del timbre para que
-     * corte el audio y retire la notificación, y completa el disparo (la alarma queda
-     * deshabilitada, el temporalizador se elimina). Sin timbre activo no hace nada.
+     * "Detener": cierra la pantalla de timbre, avisa al servicio para que corte el audio y
+     * retire la notificación, y delega el disparo en [TriggerCoordinator.dismiss]: la alarma
+     * repetible queda habilitada y reprogramada para su próxima ocurrencia, la de una fecha
+     * sin futuro queda deshabilitada y el temporalizador se elimina. Si la alarma no se pudo
+     * reprogramar queda marcada en [UiState.unschedulableIds] ("no sonará"). Sin timbre activo
+     * no hace nada; llamarlo dos veces actúa una sola vez.
      */
     fun dismissRinging() {
-        val triggerId = ringingTriggerId.value ?: return
-        ringingTriggerId.value = null
+        val triggerId = ringSession.value?.triggerId ?: return
+        ringSession.value = null
         onDismissRinging(triggerId)
         viewModelScope.launch {
-            store.completeFire(triggerId)
+            when (coordinator.dismiss(triggerId)) {
+                DismissOutcome.REARM_FAILED -> unschedulableIds.update { it + triggerId }
+                DismissOutcome.REARMED,
+                DismissOutcome.DISABLED,
+                DismissOutcome.TIMER_DELETED -> unschedulableIds.update { it - triggerId }
+
+                DismissOutcome.NOTHING -> Unit
+            }
+        }
+    }
+
+    /**
+     * "Posponer 10 min": cierra la pantalla de timbre, avisa al servicio para que corte el
+     * audio y retire la notificación, y delega en [TriggerCoordinator.snooze]: la alarma queda
+     * habilitada con posponer a ahora + 10 minutos y programada para ese instante (la
+     * ocurrencia actual queda atendida); un temporalizador no se toca. Si el posponer no se
+     * pudo programar la alarma queda marcada en [UiState.unschedulableIds] ("no sonará"). Sin
+     * timbre activo no hace nada; llamarlo dos veces actúa una sola vez.
+     */
+    fun snoozeRinging() {
+        val triggerId = ringSession.value?.triggerId ?: return
+        ringSession.value = null
+        onSnoozeRinging(triggerId)
+        viewModelScope.launch {
+            when (coordinator.snooze(triggerId)) {
+                SnoozeOutcome.FAILED -> unschedulableIds.update { it + triggerId }
+                SnoozeOutcome.SNOOZED -> unschedulableIds.update { it - triggerId }
+                SnoozeOutcome.NOT_APPLICABLE -> Unit
+            }
         }
     }
 
@@ -290,18 +338,18 @@ class AppViewModel(
      * alarmas exactas: re-programa los triggers habilitados con la ventana de catch-up de
      * [TriggerCoordinator] (una alarma o un temporalizador vencidos hace a lo sumo
      * [TriggerCoordinator.CATCH_UP_GRACE_MS] se programan para sonar de inmediato; una alarma
-     * fuera de la ventana pasa a su próximo disparo), completa los temporalizadores vencidos
+     * fuera de la ventana pasa a su próximo disparo), elimina los temporalizadores vencidos
      * hace más tiempo y actualiza [UiState.unschedulableIds] con los que quedaron sin disparo.
      * Así volver de los ajustes de permisos actualiza la tarjeta y re-programa las alarmas sin
      * reiniciar la app, y abrirla dentro de la ventana recupera un disparo perdido.
      *
-     * Si hay un timbre en curso (o pedido y aún sin verificar) no reconcilia, para no completar
-     * ni reprogramar el trigger que está sonando; se reintenta en la próxima reanudación.
+     * Si hay un timbre en curso (o pedido y aún sin verificar) no reconcilia, para no reprogramar
+     * ni eliminar el trigger que está sonando; se reintenta en la próxima reanudación.
      */
     fun refresh() {
         val status = permissionChecker.current()
         permissionStatus.value = status
-        if (ringingTriggerId.value != null || pendingRingId != null) return
+        if (uiState.value.ringingId != null || pendingRingId != null) return
         viewModelScope.launch {
             unschedulableIds.value = coordinator.reconcile()
         }

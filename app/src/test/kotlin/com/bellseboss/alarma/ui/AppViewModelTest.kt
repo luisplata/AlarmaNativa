@@ -1,5 +1,6 @@
 package com.bellseboss.alarma.ui
 
+import com.bellseboss.alarma.alarm.AlarmRepeat
 import com.bellseboss.alarma.alarm.AlarmScheduler
 import com.bellseboss.alarma.alarm.PermissionChecker
 import com.bellseboss.alarma.alarm.PermissionStatus
@@ -9,6 +10,7 @@ import com.bellseboss.alarma.alarm.TriggerError
 import com.bellseboss.alarma.alarm.TriggerKind
 import com.bellseboss.alarma.data.TriggerStore
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -49,14 +51,27 @@ class AppViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun coordinatorOf(
+        store: TriggerStore,
+        scheduler: RecordingScheduler,
+    ): TriggerCoordinator =
+        TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
+
     private fun TestScope.newViewModel(
         store: TriggerStore,
         scheduler: RecordingScheduler,
         permissionChecker: PermissionChecker = FakePermissionChecker(),
         onDismissRinging: (String) -> Unit = {},
+        onSnoozeRinging: (String) -> Unit = {},
     ): AppViewModel {
-        val coordinator = TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
-        val viewModel = AppViewModel(store, coordinator, permissionChecker, onDismissRinging)
+        val coordinator = coordinatorOf(store, scheduler)
+        val viewModel = AppViewModel(
+            store,
+            coordinator,
+            permissionChecker,
+            onDismissRinging,
+            onSnoozeRinging,
+        )
         // Mantiene suscripto uiState (StateFlow con WhileSubscribed) durante todo el test.
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
         return viewModel
@@ -427,7 +442,7 @@ class AppViewModelTest {
         assertEquals(Screen.EditAlarm(alarmId = "a1"), viewModel.uiState.value.screen)
     }
 
-    // ---- timbre (ring / dismiss) ----
+    // ---- timbre (ring / Detener / posponer) ----
 
     @Test
     fun `ring shows the ringing screen for an enabled trigger`() = runTest {
@@ -456,32 +471,81 @@ class AppViewModelTest {
     }
 
     @Test
-    fun `ringing ends when the trigger is completed outside the UI`() = runTest {
+    fun `ringing ends when dismissed outside UI`() = runTest {
         val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
         val store = InMemoryTriggerStore(listOf(alarm))
-        val viewModel = newViewModel(store, RecordingScheduler())
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
         viewModel.ring("a1")
         advanceUntilIdle()
         assertEquals("a1", viewModel.uiState.value.ringingId)
 
-        // Simula el descarte desde la notificación: RingingService completa el disparo.
-        store.completeFire("a1")
+        // Simula "Detener" desde la notificación: RingingService delega en el coordinador.
+        coordinatorOf(store, scheduler).dismiss("a1")
         advanceUntilIdle()
 
         assertNull(viewModel.uiState.value.ringingId)
-        assertFalse(store.current().single().enabled)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertEquals(
+            Instant.parse("2026-03-10T10:00:00Z").toEpochMilli(), // hoy 07:00 local, atendida
+            stored.lastHandledOccurrenceEpochMs,
+        )
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()), // mañana 07:00
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `ringing ends when snoozed outside UI`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        // Simula "Posponer 10 min" desde la notificación: RingingService delega en el coordinador.
+        coordinatorOf(store, scheduler).snooze("a1")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.ringingId)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertEquals(now.toEpochMilli() + 600_000, stored.snoozedUntilEpochMs)
+        assertEquals(mapOf("a1" to now.toEpochMilli() + 600_000), scheduler.scheduled)
+    }
+
+    @Test
+    fun `ringing ends when ringing timer deleted outside UI`() = runTest {
+        val timer = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300)
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("t1")
+        advanceUntilIdle()
+        assertEquals("t1", viewModel.uiState.value.ringingId)
+
+        coordinatorOf(store, scheduler).dismiss("t1")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.ringingId)
+        assertTrue(store.current().isEmpty())
     }
 
     @Test
     fun `a dismissed ring does not come back when the same alarm is enabled again`() = runTest {
         val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
         val store = InMemoryTriggerStore(listOf(alarm))
-        val viewModel = newViewModel(store, RecordingScheduler())
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
         viewModel.ring("a1")
         advanceUntilIdle()
         assertEquals("a1", viewModel.uiState.value.ringingId)
 
-        store.completeFire("a1")
+        coordinatorOf(store, scheduler).dismiss("a1")
         advanceUntilIdle()
         viewModel.setAlarmEnabled("a1", true)
         advanceUntilIdle()
@@ -491,13 +555,105 @@ class AppViewModelTest {
     }
 
     @Test
-    fun `dismissRinging silences the service, disables the alarm and closes the ringing screen`() = runTest {
+    fun `dismissRinging requests service, closes screen, keeps daily alarm enabled armed tomorrow`() =
+        runTest {
+            val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+            val store = InMemoryTriggerStore(listOf(alarm))
+            val scheduler = RecordingScheduler()
+            val requestedDismissals = mutableListOf<String>()
+            val viewModel = newViewModel(
+                store = store,
+                scheduler = scheduler,
+                onDismissRinging = { id -> requestedDismissals += id },
+            )
+            viewModel.ring("a1")
+            advanceUntilIdle()
+
+            viewModel.dismissRinging()
+            advanceUntilIdle()
+
+            assertEquals(listOf("a1"), requestedDismissals)
+            assertNull(viewModel.uiState.value.ringingId)
+            val stored = store.current().single()
+            assertTrue(stored.enabled)
+            assertNull(stored.snoozedUntilEpochMs)
+            assertEquals(
+                Instant.parse("2026-03-10T10:00:00Z").toEpochMilli(), // hoy 07:00 local, atendida
+                stored.lastHandledOccurrenceEpochMs,
+            )
+            assertEquals(
+                mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()), // mañana 07:00
+                scheduler.scheduled,
+            )
+            assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+        }
+
+    @Test
+    fun `dismissRinging clears snooze`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            snoozedUntilEpochMs = now.toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.ringingId)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertNull(stored.snoozedUntilEpochMs)
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `dismissRinging disables date alarm`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 10)),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("a1")
+        advanceUntilIdle()
+        assertEquals("a1", viewModel.uiState.value.ringingId)
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.ringingId)
+        val stored = store.current().single()
+        assertFalse(stored.enabled)
+        assertNull(stored.snoozedUntilEpochMs)
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `dismissRinging flags alarm when re-arm fails`() = runTest {
         val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
         val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler(allowed = false)
         val requestedDismissals = mutableListOf<String>()
         val viewModel = newViewModel(
             store = store,
-            scheduler = RecordingScheduler(),
+            scheduler = scheduler,
             onDismissRinging = { id -> requestedDismissals += id },
         )
         viewModel.ring("a1")
@@ -508,17 +664,25 @@ class AppViewModelTest {
 
         assertEquals(listOf("a1"), requestedDismissals)
         assertNull(viewModel.uiState.value.ringingId)
-        assertFalse(store.current().single().enabled)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertEquals(
+            Instant.parse("2026-03-10T10:00:00Z").toEpochMilli(),
+            stored.lastHandledOccurrenceEpochMs,
+        )
+        assertEquals(setOf("a1"), viewModel.uiState.value.unschedulableIds)
+        assertTrue(scheduler.scheduled.isEmpty())
     }
 
     @Test
     fun `dismissRinging removes a ringing timer`() = runTest {
         val timer = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300)
         val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
         val requestedDismissals = mutableListOf<String>()
         val viewModel = newViewModel(
             store = store,
-            scheduler = RecordingScheduler(),
+            scheduler = scheduler,
             onDismissRinging = { id -> requestedDismissals += id },
         )
         viewModel.ring("t1")
@@ -531,6 +695,7 @@ class AppViewModelTest {
         assertEquals(listOf("t1"), requestedDismissals)
         assertNull(viewModel.uiState.value.ringingId)
         assertTrue(store.current().isEmpty())
+        assertEquals(listOf("t1"), scheduler.cancelled)
     }
 
     @Test
@@ -548,6 +713,134 @@ class AppViewModelTest {
         advanceUntilIdle()
 
         assertTrue(requestedDismissals.isEmpty())
+        assertEquals(listOf(alarm), store.current())
+    }
+
+    @Test
+    fun `dismissRinging twice only acts once`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val requestedDismissals = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = scheduler,
+            onDismissRinging = { id -> requestedDismissals += id },
+        )
+        viewModel.ring("a1")
+        advanceUntilIdle()
+
+        viewModel.dismissRinging()
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+
+        assertEquals(listOf("a1"), requestedDismissals)
+        assertNull(viewModel.uiState.value.ringingId)
+        assertEquals(
+            mapOf("a1" to Instant.parse("2026-03-11T10:00:00Z").toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `snoozeRinging requests service, closes screen, persists now+600000 and schedules`() =
+        runTest {
+            val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+            val store = InMemoryTriggerStore(listOf(alarm))
+            val scheduler = RecordingScheduler()
+            val requestedSnoozes = mutableListOf<String>()
+            val viewModel = newViewModel(
+                store = store,
+                scheduler = scheduler,
+                onSnoozeRinging = { id -> requestedSnoozes += id },
+            )
+            viewModel.ring("a1")
+            advanceUntilIdle()
+
+            viewModel.snoozeRinging()
+            advanceUntilIdle()
+
+            assertEquals(listOf("a1"), requestedSnoozes)
+            assertNull(viewModel.uiState.value.ringingId)
+            val stored = store.current().single()
+            assertTrue(stored.enabled)
+            val expectedSnooze = now.toEpochMilli() + 600_000
+            assertEquals(expectedSnooze, stored.snoozedUntilEpochMs)
+            assertEquals(
+                Instant.parse("2026-03-10T10:00:00Z").toEpochMilli(),
+                stored.lastHandledOccurrenceEpochMs,
+            )
+            assertEquals(mapOf("a1" to expectedSnooze), scheduler.scheduled)
+            assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+        }
+
+    @Test
+    fun `snoozeRinging flags when snooze scheduling fails`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler(allowed = false)
+        val requestedSnoozes = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = scheduler,
+            onSnoozeRinging = { id -> requestedSnoozes += id },
+        )
+        viewModel.ring("a1")
+        advanceUntilIdle()
+
+        viewModel.snoozeRinging()
+        advanceUntilIdle()
+
+        assertEquals(listOf("a1"), requestedSnoozes)
+        assertNull(viewModel.uiState.value.ringingId)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertEquals(now.toEpochMilli() + 600_000, stored.snoozedUntilEpochMs)
+        assertEquals(setOf("a1"), viewModel.uiState.value.unschedulableIds)
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `snoozeRinging on timer is NOT_APPLICABLE`() = runTest {
+        val timer = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300)
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+        val requestedSnoozes = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = scheduler,
+            onSnoozeRinging = { id -> requestedSnoozes += id },
+        )
+        viewModel.ring("t1")
+        advanceUntilIdle()
+        assertEquals("t1", viewModel.uiState.value.ringingId)
+
+        viewModel.snoozeRinging()
+        advanceUntilIdle()
+
+        assertEquals(listOf("t1"), requestedSnoozes)
+        assertNull(viewModel.uiState.value.ringingId)
+        assertEquals(listOf(timer), store.current())
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(scheduler.cancelled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `snoozeRinging without active ring does nothing`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val requestedSnoozes = mutableListOf<String>()
+        val viewModel = newViewModel(
+            store = store,
+            scheduler = RecordingScheduler(),
+            onSnoozeRinging = { id -> requestedSnoozes += id },
+        )
+
+        viewModel.snoozeRinging()
+        advanceUntilIdle()
+
+        assertTrue(requestedSnoozes.isEmpty())
         assertEquals(listOf(alarm), store.current())
     }
 
@@ -772,6 +1065,32 @@ class AppViewModelTest {
             )
             assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
         }
+
+    @Test
+    fun `refresh after dismiss within grace keeps tomorrow`() = runTest {
+        // Son las 10:00 local; la alarma de las 09:58 se detuvo a tiempo (ocurrencia atendida).
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 9, minute = 58)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        viewModel.ring("a1")
+        advanceUntilIdle()
+
+        viewModel.dismissRinging()
+        advanceUntilIdle()
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val tomorrow = Instant.parse("2026-03-11T12:58:00Z").toEpochMilli() // mañana 09:58 local
+        assertEquals(mapOf("a1" to tomorrow), scheduler.scheduled)
+        val stored = store.current().single()
+        assertTrue(stored.enabled)
+        assertEquals(
+            Instant.parse("2026-03-10T12:58:00Z").toEpochMilli(), // hoy 09:58 local, atendida
+            stored.lastHandledOccurrenceEpochMs,
+        )
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
 
     @Test
     fun `refresh before the ringing trigger is verified does not reconcile it away`() = runTest {
@@ -1000,7 +1319,7 @@ class AppViewModelTest {
         advanceUntilIdle()
         assertEquals(later, viewModel.uiState.value.activeTimer)
 
-        store.completeFire("t1")
+        store.delete("t1")
         advanceUntilIdle()
         assertNull(viewModel.uiState.value.activeTimer)
     }
@@ -1129,21 +1448,6 @@ class AppViewModelTest {
             if (transformed.id != id || transformed.validate() != null) return null
             state.update { list -> list.map { if (it.id == id) transformed else it } }
             return transformed
-        }
-
-        override suspend fun completeFire(id: String) {
-            state.update { list ->
-                when (val target = list.firstOrNull { it.id == id }) {
-                    null -> list
-                    else -> when (target.kind) {
-                        TriggerKind.ALARM -> list.map {
-                            if (it.id == id) it.copy(enabled = false) else it
-                        }
-
-                        TriggerKind.TIMER -> list.filterNot { it.id == id }
-                    }
-                }
-            }
         }
 
         fun current(): List<Trigger> = state.value

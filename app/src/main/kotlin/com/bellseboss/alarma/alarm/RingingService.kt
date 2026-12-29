@@ -22,16 +22,23 @@ import kotlinx.coroutines.launch
  * Servicio en primer plano efímero del timbre (`mediaPlayback`, `START_NOT_STICKY`). Sólo
  * existe mientras suena una alarma: lo arranca [AlarmReceiver] al dispararse el trigger
  * (exento de las restricciones de inicio en segundo plano por ser una alarma exacta), llama a
- * `startForeground` antes de cualquier audio y se detiene al descartar.
+ * `startForeground` antes de cualquier audio y se detiene al detener o posponer.
  *
- * Acciones: [ACTION_RING] (empezar a sonar) y [ACTION_DISMISS] (cortar audio, retirar la
- * notificación y completar el disparo: la alarma queda deshabilitada, el temporalizador se
- * elimina).
+ * Acciones:
+ * - [ACTION_RING]: empezar a sonar;
+ * - [ACTION_DISMISS] ("Detener"): corta audio y notificación, y delega en
+ *   [TriggerCoordinator.dismiss]: la alarma repetible queda habilitada y reprogramada para su
+ *   próxima ocurrencia, la de una fecha sin futuro queda deshabilitada y el temporalizador se
+ *   elimina;
+ * - [ACTION_SNOOZE] ("Posponer 10 min"): corta audio y notificación, y delega en
+ *   [TriggerCoordinator.snooze]: la alarma queda habilitada y programada a los 10 minutos; un
+ *   temporalizador no se toca.
  */
 class RingingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var store: TriggerStore
+    private lateinit var coordinator: TriggerCoordinator
     private lateinit var notifications: AlarmNotifications
     private lateinit var ringtonePlayer: RingtonePlayer
     private var ringingTriggerId: String? = null
@@ -41,6 +48,7 @@ class RingingService : Service() {
         super.onCreate()
         val container = (application as AlarmaApp).container
         store = container.triggerStore
+        coordinator = container.triggerCoordinator
         notifications = container.alarmNotifications
         ringtonePlayer = container.ringtonePlayer
     }
@@ -52,6 +60,7 @@ class RingingService : Service() {
         when (intent?.action) {
             ACTION_RING -> if (triggerId == null) stopSelf() else startRinging(triggerId)
             ACTION_DISMISS -> if (triggerId == null) stopSelf() else dismiss(triggerId)
+            ACTION_SNOOZE -> if (triggerId == null) stopSelf() else snooze(triggerId)
             else -> stopSelf()
         }
         return Service.START_NOT_STICKY
@@ -92,27 +101,50 @@ class RingingService : Service() {
         }
     }
 
+    /** "Detener": silencio inmediato y [TriggerCoordinator.dismiss] (reprograma o elimina). */
     private fun dismiss(triggerId: String) {
+        silence()
+        scope.launch {
+            try {
+                val outcome = coordinator.dismiss(triggerId)
+                Log.i(TAG, "Timbre detenido para $triggerId ($outcome).")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo detener el trigger $triggerId.", e)
+            }
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /** "Posponer 10 min": silencio inmediato y [TriggerCoordinator.snooze] (ahora + 10 min). */
+    private fun snooze(triggerId: String) {
+        silence()
+        scope.launch {
+            try {
+                val outcome = coordinator.snooze(triggerId)
+                Log.i(TAG, "Timbre pospuesto para $triggerId ($outcome).")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo posponer el trigger $triggerId.", e)
+            }
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /** Corta el timbre de inmediato: trabajo pendiente, audio y notificación. */
+    private fun silence() {
         ringJob?.cancel()
         ringJob = null
         ringingTriggerId = null
         ringtonePlayer.stop()
         notifications.cancel()
-        scope.launch {
-            try {
-                store.completeFire(triggerId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "No se pudo completar el trigger $triggerId al descartar.", e)
-            }
-            stopForeground(Service.STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            Log.i(TAG, "Timbre descartado para $triggerId.")
-        }
     }
 
-    /** Corta el timbre sin completar el disparo (trigger inexistente o ya deshabilitado). */
+    /** Corta el timbre sin tocar el trigger (trigger inexistente o ya deshabilitado). */
     private fun stopRinging() {
         ringingTriggerId = null
         ringtonePlayer.stop()
@@ -133,8 +165,11 @@ class RingingService : Service() {
         /** Acción para empezar a sonar el trigger indicado en [RingingIntents.EXTRA_TRIGGER_ID]. */
         const val ACTION_RING = "com.bellseboss.alarma.action.RING"
 
-        /** Acción para descartar el timbre: silencio, notificación fuera y disparo completado. */
+        /** Acción para detener el timbre ("Detener"): silencio, notificación fuera y dismiss. */
         const val ACTION_DISMISS = "com.bellseboss.alarma.action.DISMISS"
+
+        /** Acción para posponer el timbre ("Posponer 10 min"): silencio, notificación fuera y snooze. */
+        const val ACTION_SNOOZE = "com.bellseboss.alarma.action.SNOOZE"
 
         /** Intent explícito que arranca el timbre de [triggerId] (se usa con `startForegroundService`). */
         fun ringIntent(context: Context, triggerId: String): Intent =
@@ -144,7 +179,7 @@ class RingingService : Service() {
                 putExtra(RingingIntents.EXTRA_TRIGGER_ID, triggerId)
             }
 
-        /** Intent explícito que descarta el timbre de [triggerId] (notificación o `startService`). */
+        /** Intent explícito que detiene el timbre de [triggerId] (notificación o `startService`). */
         fun dismissIntent(context: Context, triggerId: String): Intent =
             Intent(context, RingingService::class.java).apply {
                 action = ACTION_DISMISS
@@ -152,16 +187,37 @@ class RingingService : Service() {
                 putExtra(RingingIntents.EXTRA_TRIGGER_ID, triggerId)
             }
 
+        /** Intent explícito que pospone el timbre de [triggerId] (notificación o `startService`). */
+        fun snoozeIntent(context: Context, triggerId: String): Intent =
+            Intent(context, RingingService::class.java).apply {
+                action = ACTION_SNOOZE
+                data = serviceUri(triggerId, "snooze")
+                putExtra(RingingIntents.EXTRA_TRIGGER_ID, triggerId)
+            }
+
         /**
-         * Le pide al servicio que descarte el timbre de [triggerId] (botón de la pantalla de
-         * timbre). Si el servicio ya no está corriendo, arrancarlo ejecuta el descarte y se
-         * detiene solo.
+         * Le pide al servicio que detenga el timbre de [triggerId] (botón "Detener" de la
+         * pantalla de timbre o de la notificación). Si el servicio ya no está corriendo,
+         * arrancarlo ejecuta el descarte y se detiene solo.
          */
         fun requestDismiss(context: Context, triggerId: String) {
             try {
                 context.startService(dismissIntent(context, triggerId))
             } catch (e: Exception) {
                 Log.w(TAG, "No se pudo pedir el descarte del timbre de $triggerId.", e)
+            }
+        }
+
+        /**
+         * Le pide al servicio que posponga 10 minutos el timbre de [triggerId] (botón
+         * "Posponer 10 min" de la pantalla de timbre o de la notificación). Si el servicio ya
+         * no está corriendo, arrancarlo ejecuta el posponer y se detiene solo.
+         */
+        fun requestSnooze(context: Context, triggerId: String) {
+            try {
+                context.startService(snoozeIntent(context, triggerId))
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo pedir posponer el timbre de $triggerId.", e)
             }
         }
 

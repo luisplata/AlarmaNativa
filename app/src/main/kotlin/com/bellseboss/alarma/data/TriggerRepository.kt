@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bellseboss.alarma.alarm.Trigger
-import com.bellseboss.alarma.alarm.TriggerKind
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -40,9 +39,6 @@ interface TriggerStore {
      * resultado no es válido (en ese caso no escribe nada).
      */
     suspend fun update(id: String, transform: (Trigger) -> Trigger): Trigger?
-
-    /** Alarma → queda deshabilitada sin posponer; temporalizador → se elimina. */
-    suspend fun completeFire(id: String)
 }
 
 /**
@@ -117,25 +113,6 @@ class DataStoreTriggerStore(
             updated = candidate
         }
         return updated
-    }
-
-    override suspend fun completeFire(id: String) {
-        dataStore.edit { preferences ->
-            val current = read(preferences)
-            val target = current.firstOrNull { it.id == id } ?: return@edit
-            val next = when (target.kind) {
-                TriggerKind.ALARM -> current.map {
-                    if (it.id == id) {
-                        it.copy(enabled = false, snoozedUntilEpochMs = null)
-                    } else {
-                        it
-                    }
-                }
-
-                TriggerKind.TIMER -> current.filterNot { it.id == id }
-            }
-            write(preferences, next)
-        }
     }
 
     /** Lista vigente: `triggers_v2` si existe (aunque sea `""`), si no `triggers_v1`. */

@@ -11,8 +11,9 @@ import com.bellseboss.alarma.R
 /**
  * Canal y notificación del timbre. El canal es de importancia alta pero silencioso: el sonido
  * lo pone [RingtonePlayer] con `USAGE_ALARM`, no la notificación. La notificación es continua,
- * de categoría alarma, con acción "Descartar" y, si el sistema lo permite, pantalla completa;
- * sin permiso de pantalla completa el sistema la degrada a aviso emergente (heads-up).
+ * de categoría alarma, con acción "Detener" y, sólo para alarmas ([TriggerKind.ALARM]),
+ * "Posponer 10 min"; si el sistema lo permite, también pantalla completa (sin ese permiso el
+ * sistema la degrada a aviso emergente, heads-up).
  */
 class AlarmNotifications(context: Context) {
 
@@ -61,6 +62,10 @@ class AlarmNotifications(context: Context) {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openIntent)
             .addAction(0, appContext.getString(R.string.ringing_dismiss), dismissIntent)
+        if (kind == TriggerKind.ALARM) {
+            val snoozeIntent = RingingIntents.snoozePendingIntent(appContext, triggerId)
+            builder.addAction(0, appContext.getString(R.string.ringing_snooze), snoozeIntent)
+        }
         if (canUseFullScreenIntent()) {
             builder.setFullScreenIntent(openIntent, true)
         }
