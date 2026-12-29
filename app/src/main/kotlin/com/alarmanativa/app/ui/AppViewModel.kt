@@ -17,13 +17,22 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Pestañas de la pantalla de inicio. */
+enum class HomeTab {
+    /** Lista de alarmas. */
+    ALARMS,
+
+    /** Temporalizador: duración, cuenta regresiva y cancelar. */
+    TIMER,
+}
+
 /**
  * Pantalla visible de la app. No hay librería de navegación: el estado decide qué se muestra y
  * [androidx.activity.compose.BackHandler] vuelve al inicio.
  */
 sealed interface Screen {
-    /** Lista de alarmas. */
-    data object Home : Screen
+    /** Pantalla de inicio; [tab] indica si se ve la lista de alarmas o el temporalizador. */
+    data class Home(val tab: HomeTab = HomeTab.ALARMS) : Screen
 
     /** Editor de alarma; [alarmId] nulo significa una alarma nueva. */
     data class EditAlarm(val alarmId: String? = null) : Screen
@@ -31,10 +40,10 @@ sealed interface Screen {
 
 /** Estado completo de la UI, derivado del store persistido y del estado efímero del editor. */
 data class UiState(
-    /** Todos los triggers persistidos (alarmas y, en slices futuras, temporalizadores). */
+    /** Todos los triggers persistidos: alarmas y temporalizadores. */
     val triggers: List<Trigger> = emptyList(),
-    val screen: Screen = Screen.Home,
-    /** Mensaje de validación del editor; `null` si no hay error. */
+    val screen: Screen = Screen.Home(),
+    /** Mensaje de validación del editor de alarma o del temporalizador; `null` si no hay error. */
     val editError: String? = null,
     /** Ids de triggers persistidos que el sistema no aceptó programar (sin permiso exacto o error). */
     val unschedulableIds: Set<String> = emptySet(),
@@ -42,6 +51,11 @@ data class UiState(
     val ringingId: String? = null,
     /** Estado de los permisos de notificaciones y pantalla completa que muestra la UI. */
     val permissionStatus: PermissionStatus = PermissionStatus(),
+    /**
+     * Temporalizador activo que muestra la pestaña Temporalizador: el habilitado que vence
+     * primero, o `null` si no hay ninguno.
+     */
+    val activeTimer: Trigger? = null,
 )
 
 /**
@@ -56,7 +70,7 @@ class AppViewModel(
     private val onDismissRinging: (String) -> Unit,
 ) : ViewModel() {
 
-    private val screen = MutableStateFlow<Screen>(Screen.Home)
+    private val screen = MutableStateFlow<Screen>(Screen.Home())
     private val editError = MutableStateFlow<String?>(null)
     private val unschedulableIds = MutableStateFlow<Set<String>>(emptySet())
     private val ringingTriggerId = MutableStateFlow<String?>(null)
@@ -90,6 +104,9 @@ class AppViewModel(
             ringingId = requestedRingingId?.takeIf { id ->
                 triggers.any { it.id == id && it.enabled }
             },
+            activeTimer = triggers
+                .filter { it.kind == TriggerKind.TIMER && it.enabled }
+                .minByOrNull { it.endsAtEpochMs ?: Long.MAX_VALUE },
         )
     }.combine(permissionStatus) { state, permissions ->
         state.copy(permissionStatus = permissions)
@@ -114,7 +131,13 @@ class AppViewModel(
     /** Cierra el editor sin guardar y vuelve a la lista. */
     fun closeEditor() {
         editError.value = null
-        screen.value = Screen.Home
+        screen.value = Screen.Home()
+    }
+
+    /** Cambia la pestaña visible de la pantalla de inicio: alarmas o temporalizador. */
+    fun selectTab(tab: HomeTab) {
+        editError.value = null
+        screen.value = Screen.Home(tab = tab)
     }
 
     /**
@@ -133,7 +156,7 @@ class AppViewModel(
             if (alarmId != null && existing == null) {
                 // La alarma a editar ya no existe (por ejemplo, se eliminó): no hay nada que guardar.
                 editError.value = null
-                screen.value = Screen.Home
+                screen.value = Screen.Home()
                 return@launch
             }
             val candidate = if (existing != null) {
@@ -152,7 +175,7 @@ class AppViewModel(
                 if (scheduled) ids - candidate.id else ids + candidate.id
             }
             editError.value = null
-            screen.value = Screen.Home
+            screen.value = Screen.Home()
         }
     }
 
@@ -175,8 +198,49 @@ class AppViewModel(
             unschedulableIds.update { it - id }
             if (screen.value == Screen.EditAlarm(alarmId = id)) {
                 editError.value = null
-                screen.value = Screen.Home
+                screen.value = Screen.Home()
             }
+        }
+    }
+
+    /**
+     * Inicia un temporalizador de [durationSeconds] segundos con la etiqueta opcional [label].
+     *
+     * Valida con [Trigger.validate]: si la duración o la etiqueta no son válidas no persiste
+     * nada y deja el mensaje en [UiState.editError]. Si es válido, el [TriggerCoordinator]
+     * calcula el instante de vencimiento (ahora + duración), lo persiste en el store y lo
+     * programa en el sistema; si el sistema no pudo programarlo, el temporalizador igual queda
+     * guardado y su id pasa a [UiState.unschedulableIds]. La cuenta regresiva de la pantalla y
+     * el timbre salen del mismo store y del mismo disparo exacto que las alarmas.
+     */
+    fun startTimer(durationSeconds: Long, label: String) {
+        viewModelScope.launch {
+            val candidate = Trigger.newTimer(durationSeconds = durationSeconds, label = label)
+            val validationError = candidate.validate()
+            if (validationError != null) {
+                editError.value = validationError.message
+                return@launch
+            }
+            // apply() persiste el temporalizador con el endsAtEpochMs calculado por el coordinador.
+            val scheduled = coordinator.apply(candidate)
+            unschedulableIds.update { ids ->
+                if (scheduled) ids - candidate.id else ids + candidate.id
+            }
+            editError.value = null
+        }
+    }
+
+    /**
+     * Cancela el temporalizador [id]: lo elimina del store y cancela su disparo pendiente en el
+     * sistema. Si [id] no es un temporalizador persistido (por ejemplo, es una alarma o ya no
+     * existe) no hace nada.
+     */
+    fun cancelTimer(id: String) {
+        viewModelScope.launch {
+            val existing = store.get(id)?.takeIf { it.kind == TriggerKind.TIMER } ?: return@launch
+            store.delete(id)
+            coordinator.apply(existing.copy(enabled = false))
+            unschedulableIds.update { it - id }
         }
     }
 

@@ -55,7 +55,11 @@ class AlarmReceiver : BroadcastReceiver() {
                         "Notificación de respaldo omitida: el trigger $triggerId está deshabilitado.",
                     )
 
-                    else -> app.container.alarmNotifications.showRinging(triggerId, trigger.label)
+                    else -> app.container.alarmNotifications.showRinging(
+                        triggerId,
+                        trigger.label,
+                        trigger.kind,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e

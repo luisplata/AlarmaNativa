@@ -48,4 +48,18 @@ object TriggerMath {
             "%02d:%02d".format(Locale.ROOT, minutes, seconds)
         }
     }
+
+    /**
+     * Texto de cuenta regresiva para la pantalla del temporalizador: como [formatRemaining],
+     * pero redondea el tiempo restante hacia arriba al segundo. Así un temporalizador recién
+     * iniciado muestra su duración completa (`05:00`, no `04:59`) y llega a `00:00` recién al
+     * vencer. Un instante vencido (o el mismo instante de vencimiento) también da `00:00`.
+     */
+    fun formatCountdown(endsAtEpochMs: Long, nowEpochMs: Long): String {
+        val remaining = remainingMs(endsAtEpochMs, nowEpochMs)
+        return formatRemaining(if (remaining == 0L) 0L else remaining + LAST_MS_OF_SECOND)
+    }
+
+    /** Milisegundos que faltan para completar el segundo en curso (redondeo hacia arriba). */
+    private const val LAST_MS_OF_SECOND = 999L
 }
