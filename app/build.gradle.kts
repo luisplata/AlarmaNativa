@@ -4,10 +4,10 @@ plugins {
 }
 
 android {
-  namespace = "com.alarmanativa.app"
+  namespace = "com.bellseboss.alarma"
   compileSdk = 37
   defaultConfig {
-    applicationId = "com.alarmanativa.app"
+    applicationId = "com.bellseboss.alarma"
     minSdk = 26
     targetSdk = 37
     versionCode = 1
