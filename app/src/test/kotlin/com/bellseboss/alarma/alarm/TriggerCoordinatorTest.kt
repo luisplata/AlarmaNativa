@@ -447,6 +447,14 @@ private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : Trigg
 
     override suspend fun get(id: String): Trigger? = state.value.firstOrNull { it.id == id }
 
+    override suspend fun update(id: String, transform: (Trigger) -> Trigger): Trigger? {
+        val existing = state.value.firstOrNull { it.id == id } ?: return null
+        val transformed = transform(existing)
+        if (transformed.id != id || transformed.validate() != null) return null
+        state.update { list -> list.map { if (it.id == id) transformed else it } }
+        return transformed
+    }
+
     override suspend fun completeFire(id: String) {
         completedFires += id
         state.update { list ->
