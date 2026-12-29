@@ -50,7 +50,8 @@ internal fun formatAlarmTime(hour: Int, minute: Int): String =
  * Lista de alarmas: hora y etiqueta de cada una, interruptor para activarla/desactivarla, toque
  * en la fila para editarla y botón para crear una nueva. Tocar una alarma abre el editor; el
  * interruptor sólo la activa o desactiva. Arriba se muestra [PermissionsCard] si falta algún
- * permiso para que la alarma suene completa.
+ * permiso para que la alarma suene completa, y debajo del título las pestañas de inicio
+ * ([HomeTabs]) para cambiar al temporalizador.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,12 +62,16 @@ fun AlarmsScreen(
     onAddAlarm: () -> Unit,
     onEditAlarm: (String) -> Unit,
     onToggleAlarm: (String, Boolean) -> Unit,
+    onSelectTab: (HomeTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.app_name)) })
+            Column {
+                TopAppBar(title = { Text(stringResource(R.string.app_name)) })
+                HomeTabs(selectedTab = HomeTab.ALARMS, onSelectTab = onSelectTab)
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = onAddAlarm) {
@@ -215,6 +220,7 @@ private fun AlarmsScreenPreview() {
             onAddAlarm = {},
             onEditAlarm = {},
             onToggleAlarm = { _, _ -> },
+            onSelectTab = {},
         )
     }
 }
@@ -230,6 +236,7 @@ private fun AlarmsScreenEmptyPreview() {
             onAddAlarm = {},
             onEditAlarm = {},
             onToggleAlarm = { _, _ -> },
+            onSelectTab = {},
         )
     }
 }
@@ -250,6 +257,7 @@ private fun AlarmsScreenMissingPermissionsPreview() {
             onAddAlarm = {},
             onEditAlarm = {},
             onToggleAlarm = { _, _ -> },
+            onSelectTab = {},
         )
     }
 }

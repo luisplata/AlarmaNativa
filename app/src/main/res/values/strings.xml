@@ -1,6 +1,10 @@
 <resources>
     <string name="app_name">AlarmaNativa</string>
 
+    <!-- Inicio: pestañas -->
+    <string name="tab_alarms">Alarmas</string>
+    <string name="tab_timer">Temporalizador</string>
+
     <!-- Lista de alarmas -->
     <string name="alarms_empty_title">Todavía no tenés alarmas</string>
     <string name="alarms_empty_body">Creá tu primera alarma con el botón de abajo.</string>
@@ -17,6 +21,18 @@
     <string name="alarm_edit_save">Guardar</string>
     <string name="alarm_edit_delete">Eliminar alarma</string>
     <string name="alarm_edit_back">Volver</string>
+
+    <!-- Temporalizador -->
+    <string name="timer_default_label">Temporalizador</string>
+    <string name="timer_presets_title">Duraciones rápidas</string>
+    <string name="timer_preset_minutes">%1$d min</string>
+    <string name="timer_preset_one_hour">1 h</string>
+    <string name="timer_minutes">Minutos</string>
+    <string name="timer_seconds">Segundos</string>
+    <string name="timer_label_field">Etiqueta (opcional)</string>
+    <string name="timer_label_placeholder">Ej.: Pizza</string>
+    <string name="timer_start">Iniciar</string>
+    <string name="timer_cancel">Cancelar temporalizador</string>
 
     <!-- Timbre -->
     <string name="ringing_dismiss">Descartar</string>

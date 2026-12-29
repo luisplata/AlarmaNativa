@@ -56,6 +56,9 @@ fun App(
         onSaveAlarm = viewModel::saveAlarm,
         onDeleteAlarm = viewModel::deleteAlarm,
         onCloseEditor = viewModel::closeEditor,
+        onSelectTab = viewModel::selectTab,
+        onStartTimer = viewModel::startTimer,
+        onCancelTimer = viewModel::cancelTimer,
         onDismissRinging = viewModel::dismissRinging,
         onPermissionResult = viewModel::refreshPermissions,
         modifier = modifier,
@@ -75,6 +78,9 @@ fun AppContent(
     onSaveAlarm: (alarmId: String?, hour: Int, minute: Int, label: String) -> Unit,
     onDeleteAlarm: (String) -> Unit,
     onCloseEditor: () -> Unit,
+    onSelectTab: (HomeTab) -> Unit,
+    onStartTimer: (durationSeconds: Long, label: String) -> Unit,
+    onCancelTimer: (String) -> Unit,
     onDismissRinging: () -> Unit,
     onPermissionResult: () -> Unit,
     modifier: Modifier = Modifier,
@@ -96,14 +102,25 @@ fun AppContent(
                 }
             } else {
                 when (val screen = state.screen) {
-                    is Screen.Home -> AlarmsScreen(
-                        alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
-                        permissionStatus = state.permissionStatus,
-                        onPermissionResult = onPermissionResult,
-                        onAddAlarm = onAddAlarm,
-                        onEditAlarm = onEditAlarm,
-                        onToggleAlarm = onToggleAlarm,
-                    )
+                    is Screen.Home -> when (screen.tab) {
+                        HomeTab.ALARMS -> AlarmsScreen(
+                            alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
+                            permissionStatus = state.permissionStatus,
+                            onPermissionResult = onPermissionResult,
+                            onAddAlarm = onAddAlarm,
+                            onEditAlarm = onEditAlarm,
+                            onToggleAlarm = onToggleAlarm,
+                            onSelectTab = onSelectTab,
+                        )
+
+                        HomeTab.TIMER -> TimerScreen(
+                            activeTimer = state.activeTimer,
+                            error = state.editError,
+                            onStartTimer = onStartTimer,
+                            onCancelTimer = onCancelTimer,
+                            onSelectTab = onSelectTab,
+                        )
+                    }
 
                     is Screen.EditAlarm -> {
                         val existing = screen.alarmId?.let { id ->
@@ -152,6 +169,39 @@ private fun AppPreview() {
         onSaveAlarm = { _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
+        onSelectTab = {},
+        onStartTimer = { _, _ -> },
+        onCancelTimer = {},
+        onDismissRinging = {},
+        onPermissionResult = {},
+    )
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AppTimerPreview() {
+    val timer = Trigger(
+        id = "t1",
+        kind = TriggerKind.TIMER,
+        label = "Pizza",
+        durationSeconds = 900,
+        endsAtEpochMs = System.currentTimeMillis() + 900_000L,
+    )
+    AppContent(
+        state = UiState(
+            triggers = listOf(timer),
+            screen = Screen.Home(HomeTab.TIMER),
+            activeTimer = timer,
+        ),
+        onAddAlarm = {},
+        onEditAlarm = {},
+        onToggleAlarm = { _, _ -> },
+        onSaveAlarm = { _, _, _, _ -> },
+        onDeleteAlarm = {},
+        onCloseEditor = {},
+        onSelectTab = {},
+        onStartTimer = { _, _ -> },
+        onCancelTimer = {},
         onDismissRinging = {},
         onPermissionResult = {},
     )
@@ -173,6 +223,9 @@ private fun AppRingingPreview() {
         onSaveAlarm = { _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
+        onSelectTab = {},
+        onStartTimer = { _, _ -> },
+        onCancelTimer = {},
         onDismissRinging = {},
         onPermissionResult = {},
     )
