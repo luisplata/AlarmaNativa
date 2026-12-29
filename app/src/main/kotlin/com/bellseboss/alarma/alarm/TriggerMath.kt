@@ -26,6 +26,63 @@ object TriggerMath {
         }
     }
 
+    /**
+     * Ocurrencia más reciente de una alarma en [hour]:[minute] (hora local de [zone]) que no es
+     * posterior a [now]: hoy si ya llegó, si no ayer. El día se resta sobre el instante local
+     * ([java.time.ZonedDateTime.minusDays]) antes de fijar la hora, para que en un cambio de
+     * horario de verano la ocurrencia de ayer se resuelva con la hora local de ayer, igual que
+     * [nextAlarmAt].
+     */
+    fun previousAlarmAt(hour: Int, minute: Int, now: Instant, zone: ZoneId): Instant {
+        val localNow = now.atZone(zone)
+        val today = localNow
+            .withHour(hour)
+            .withMinute(minute)
+            .withSecond(0)
+            .withNano(0)
+        return if (!today.toInstant().isAfter(now)) {
+            today.toInstant()
+        } else {
+            localNow.minusDays(1)
+                .withHour(hour)
+                .withMinute(minute)
+                .withSecond(0)
+                .withNano(0)
+                .toInstant()
+        }
+    }
+
+    /**
+     * `true` si un disparo que terminó en [endedAtMs] ocurrió hace a lo sumo [graceMs]
+     * milisegundos respecto de [nowMs] (ventana `0..graceMs`, ambos extremos inclusive). Un
+     * instante futuro (`endedAtMs > nowMs`) nunca está dentro de la ventana.
+     */
+    fun isWithinCatchUpGrace(endedAtMs: Long, nowMs: Long, graceMs: Long): Boolean {
+        val elapsedMs = nowMs - endedAtMs
+        return elapsedMs in 0..graceMs
+    }
+
+    /**
+     * Instante de disparo de una alarma en [hour]:[minute] al reconciliar: [now] si su última
+     * ocurrencia ([previousAlarmAt]) está dentro de la ventana de catch-up de [graceMs]
+     * milisegundos, si no el próximo [nextAlarmAt]. Un disparo al instante exacto de la alarma
+     * también se recupera (`previousAlarmAt` es [now]).
+     */
+    fun reconcileAlarmAt(
+        hour: Int,
+        minute: Int,
+        now: Instant,
+        zone: ZoneId,
+        graceMs: Long,
+    ): Instant {
+        val previous = previousAlarmAt(hour, minute, now, zone)
+        return if (isWithinCatchUpGrace(previous.toEpochMilli(), now.toEpochMilli(), graceMs)) {
+            now
+        } else {
+            nextAlarmAt(hour, minute, now, zone)
+        }
+    }
+
     /** Instante de disparo de un temporalizador que empieza en [now] y dura [durationSeconds]. */
     fun timerEndsAt(now: Instant, durationSeconds: Long): Instant = now.plusSeconds(durationSeconds)
 

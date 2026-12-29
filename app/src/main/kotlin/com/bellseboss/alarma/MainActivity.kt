@@ -40,8 +40,9 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    // Relee permisos y, si cambió el de alarmas exactas (o es la primera vez), reconcilia lo
-    // persistido: al volver de los ajustes la tarjeta y los disparos quedan al día.
+    // Relee permisos y reconcilia siempre lo persistido (con la ventana de catch-up): al volver
+    // de los ajustes, o al abrir la app dentro de la ventana de una alarma o temporalizador
+    // vencidos, la tarjeta y los disparos quedan al día.
     appViewModel.refresh()
   }
 
