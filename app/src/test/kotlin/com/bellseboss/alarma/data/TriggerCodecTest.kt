@@ -1,7 +1,10 @@
 package com.bellseboss.alarma.data
 
+import com.bellseboss.alarma.alarm.AlarmRepeat
 import com.bellseboss.alarma.alarm.Trigger
 import com.bellseboss.alarma.alarm.TriggerKind
+import java.time.DayOfWeek
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,12 +37,12 @@ class TriggerCodecTest {
 
     @Test
     fun `alarm record uses the documented field order`() {
-        assertEquals("a1|ALARM|true|7|30|||Despertar", TriggerCodec.encode(listOf(alarm)))
+        assertEquals("a1|ALARM|true|7|30|||Despertar|DAILY||", TriggerCodec.encode(listOf(alarm)))
     }
 
     @Test
     fun `timer record uses the documented field order`() {
-        assertEquals("t1|TIMER|true|||300|1800000000000|T%C3%A9", TriggerCodec.encode(listOf(timer)))
+        assertEquals("t1|TIMER|true|||300|1800000000000|T%C3%A9|DAILY||", TriggerCodec.encode(listOf(timer)))
     }
 
     @Test
@@ -100,10 +103,13 @@ class TriggerCodecTest {
 
     @Test
     fun `alarm ignores timer fields and timer ignores alarm fields on decode`() {
-        assertEquals(listOf(alarm), TriggerCodec.decode("a1|ALARM|true|7|30|999|12345|Despertar"))
+        assertEquals(
+            listOf(alarm),
+            TriggerCodec.decode("a1|ALARM|true|7|30|999|12345|Despertar|DAILY||"),
+        )
         assertEquals(
             listOf(timer),
-            TriggerCodec.decode("t1|TIMER|true|7|30|300|1800000000000|T%C3%A9"),
+            TriggerCodec.decode("t1|TIMER|true|7|30|300|1800000000000|T%C3%A9|DAILY||"),
         )
     }
 
@@ -112,5 +118,175 @@ class TriggerCodecTest {
         val raw = TriggerCodec.encode(listOf(alarm, timer)) + "\n"
 
         assertEquals(listOf(alarm, timer), TriggerCodec.decode(raw))
+    }
+
+    @Test
+    fun `round trips alarms with every repeat type, snooze and handled occurrence`() {
+        val triggers = listOf(
+            alarm.copy(
+                snoozedUntilEpochMs = 1_800_000_060_000,
+                lastHandledOccurrenceEpochMs = 1_800_000_000_000,
+            ),
+            alarm.copy(
+                id = "a2",
+                repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)),
+                snoozedUntilEpochMs = 1_800_000_060_000,
+            ),
+            alarm.copy(id = "a3", repeat = AlarmRepeat.Date(LocalDate.of(2026, 12, 31))),
+            alarm.copy(
+                id = "a4",
+                enabled = false,
+                repeat = AlarmRepeat.EveryNDays(5, LocalDate.of(2026, 3, 10)),
+                lastHandledOccurrenceEpochMs = 1_800_000_000_000,
+            ),
+            timer,
+        )
+
+        assertEquals(triggers, TriggerCodec.decode(TriggerCodec.encode(triggers)))
+    }
+
+    @Test
+    fun `legacy eight field alarm lines decode as daily with null state`() {
+        assertEquals(
+            listOf(alarm),
+            TriggerCodec.decode("a1|ALARM|true|7|30|||Despertar"),
+        )
+    }
+
+    @Test
+    fun `legacy timer lines decode unchanged`() {
+        assertEquals(
+            listOf(timer),
+            TriggerCodec.decode("t1|TIMER|true|||300|1800000000000|T%C3%A9"),
+        )
+    }
+
+    @Test
+    fun `weekdays mask round trips with monday lowest bit`() {
+        val mondayWednesdayFriday = alarm.copy(
+            repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)),
+        )
+        assertEquals(
+            "a1|ALARM|true|7|30|||Despertar|WEEKDAYS:21||",
+            TriggerCodec.encode(listOf(mondayWednesdayFriday)),
+        )
+        assertEquals(
+            listOf(mondayWednesdayFriday),
+            TriggerCodec.decode(TriggerCodec.encode(listOf(mondayWednesdayFriday))),
+        )
+
+        val sunday = alarm.copy(repeat = AlarmRepeat.Weekdays(setOf(DayOfWeek.SUNDAY)))
+        assertEquals(
+            "a1|ALARM|true|7|30|||Despertar|WEEKDAYS:64||",
+            TriggerCodec.encode(listOf(sunday)),
+        )
+        assertEquals(
+            listOf(sunday),
+            TriggerCodec.decode("a1|ALARM|true|7|30|||Despertar|WEEKDAYS:64||"),
+        )
+    }
+
+    @Test
+    fun `seven weekdays decode as daily`() {
+        assertEquals(
+            listOf(alarm),
+            TriggerCodec.decode("a1|ALARM|true|7|30|||Despertar|WEEKDAYS:127||"),
+        )
+        assertEquals(
+            "a1|ALARM|true|7|30|||Despertar|DAILY||",
+            TriggerCodec.encode(listOf(alarm.copy(repeat = AlarmRepeat.Weekdays(AlarmRepeat.ALL_DAYS)))),
+        )
+    }
+
+    @Test
+    fun `every n days round trips number and anchor epoch day`() {
+        val everyNDays = alarm.copy(repeat = AlarmRepeat.EveryNDays(5, LocalDate.of(2026, 3, 10)))
+        assertEquals(
+            "a1|ALARM|true|7|30|||Despertar|EVERY_N:5:20522||",
+            TriggerCodec.encode(listOf(everyNDays)),
+        )
+        assertEquals(
+            listOf(everyNDays),
+            TriggerCodec.decode(TriggerCodec.encode(listOf(everyNDays))),
+        )
+    }
+
+    @Test
+    fun `invalid repeat tokens drop only that line`() {
+        val tokens = listOf(
+            "",
+            "FOO",
+            "DAILY:1",
+            "WEEKDAYS",
+            "WEEKDAYS:",
+            "WEEKDAYS:0",
+            "WEEKDAYS:128",
+            "WEEKDAYS:abc",
+            "WEEKDAYS:21:1",
+            "DATE",
+            "DATE:",
+            "DATE:abc",
+            "DATE:999999999999999",
+            "EVERY_N:1:20522",
+            "EVERY_N:366:20522",
+            "EVERY_N:5",
+            "EVERY_N:5:",
+            "EVERY_N:5:abc",
+            "EVERY_N:5:999999999999999",
+        ).map { token -> "x|ALARM|true|7|30|||etiqueta|$token||" }
+        val raw = (tokens + TriggerCodec.encode(listOf(alarm))).joinToString("\n")
+
+        assertEquals(listOf(alarm), TriggerCodec.decode(raw))
+    }
+
+    @Test
+    fun `invalid per-fire numbers drop only that line`() {
+        val withPerFire = alarm.copy(
+            snoozedUntilEpochMs = 1_800_000_060_000,
+            lastHandledOccurrenceEpochMs = 1_800_000_000_000,
+        )
+        val raw = listOf(
+            "x1|ALARM|true|7|30|||etiqueta|DAILY|pronto|",
+            "x2|ALARM|true|7|30|||etiqueta|DAILY||pronto",
+            "x3|ALARM|true|7|30|||etiqueta|DAILY|1.5|",
+            TriggerCodec.encode(listOf(withPerFire)),
+        ).joinToString("\n")
+
+        assertEquals(listOf(withPerFire), TriggerCodec.decode(raw))
+    }
+
+    @Test
+    fun `past date alarms decode (structural)`() {
+        val pastDate = alarm.copy(repeat = AlarmRepeat.Date(LocalDate.of(2020, 1, 1)))
+
+        assertEquals(
+            listOf(pastDate),
+            TriggerCodec.decode(TriggerCodec.encode(listOf(pastDate))),
+        )
+        assertEquals(
+            pastDate,
+            TriggerCodec.decode("a1|ALARM|true|7|30|||Despertar|DATE:18262||").single(),
+        )
+    }
+
+    @Test
+    fun `timers ignore repeat and per-fire fields`() {
+        assertEquals(
+            listOf(timer),
+            TriggerCodec.decode("t1|TIMER|true|||300|1800000000000|T%C3%A9|WEEKDAYS:0|pronto|x"),
+        )
+        assertEquals(
+            listOf(timer),
+            TriggerCodec.decode("t1|TIMER|true|||300|1800000000000|T%C3%A9|DATE:abc||"),
+        )
+        val decoratedTimer = timer.copy(
+            repeat = AlarmRepeat.Date(LocalDate.of(2030, 1, 1)),
+            snoozedUntilEpochMs = 1_800_000_060_000,
+            lastHandledOccurrenceEpochMs = 1_800_000_000_000,
+        )
+        assertEquals(
+            "t1|TIMER|true|||300|1800000000000|T%C3%A9|DAILY||",
+            TriggerCodec.encode(listOf(decoratedTimer)),
+        )
     }
 }
