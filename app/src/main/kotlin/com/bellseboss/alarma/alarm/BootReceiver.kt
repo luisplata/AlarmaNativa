@@ -13,11 +13,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Reconciliación sin UI tras un arranque del sistema o un cambio del permiso de alarmas exactas:
- * re-programa los triggers habilitados (alarmas en su próximo disparo, temporalizadores futuros)
- * y completa los temporalizadores vencidos con [TriggerCoordinator.reconcile]. Termina en
- * milisegundos: no arranca ningún servicio, no muestra UI y no queda nada corriendo en segundo
- * plano. Si el permiso de alarmas exactas está revocado, los triggers quedan persistidos y se
- * reintentan en la próxima reconciliación.
+ * re-programa los triggers habilitados con [TriggerCoordinator.reconcile], que aplica la ventana
+ * de catch-up ([TriggerCoordinator.CATCH_UP_GRACE_MS]): una alarma o un temporalizador cuyo
+ * disparo ocurrió hace a lo sumo ese tiempo se programa para sonar de inmediato (por el camino
+ * normal de disparo, nunca arrancando UI ni un servicio desde el arranque); una alarma fuera de
+ * la ventana va a su próximo disparo y un temporalizador vencido hace más tiempo se completa.
+ * Termina en milisegundos: no arranca ningún servicio, no muestra UI y no queda nada corriendo en
+ * segundo plano. Si el permiso de alarmas exactas está revocado, los triggers quedan persistidos
+ * y se reintentan en la próxima reconciliación.
  *
  * `exported=false` en el manifiesto: sólo recibe broadcasts del sistema (ambas acciones son
  * protegidas y las envía únicamente el sistema operativo).

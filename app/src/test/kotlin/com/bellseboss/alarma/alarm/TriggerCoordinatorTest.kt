@@ -20,8 +20,8 @@ class TriggerCoordinatorTest {
     /** 10:00 del 2026-03-10 en Buenos Aires (UTC-3). */
     private val now = Instant.parse("2026-03-10T13:00:00Z")
 
-    private fun coordinator(store: TriggerStore, scheduler: AlarmScheduler) =
-        TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
+    private fun coordinator(store: TriggerStore, scheduler: AlarmScheduler, at: Instant = now) =
+        TriggerCoordinator(store, scheduler, clock = { at }, zone = { buenosAires })
 
     // ---- apply ----
 
@@ -192,11 +192,12 @@ class TriggerCoordinatorTest {
     fun `reconcile reschedules future timers and completes overdue ones`() = runTest {
         val futureEndsAt = Instant.parse("2026-03-10T13:05:00Z").toEpochMilli()
         val future = Trigger(id = "t1", kind = TriggerKind.TIMER, durationSeconds = 300, endsAtEpochMs = futureEndsAt)
+        // 10 minutos antes de now: fuera de la ventana de catch-up de 5 minutos → se completa.
         val overdue = Trigger(
             id = "t2",
             kind = TriggerKind.TIMER,
             durationSeconds = 300,
-            endsAtEpochMs = Instant.parse("2026-03-10T12:55:00Z").toEpochMilli(),
+            endsAtEpochMs = Instant.parse("2026-03-10T12:50:00Z").toEpochMilli(),
         )
         val withoutEnds = Trigger(id = "t3", kind = TriggerKind.TIMER, durationSeconds = 300)
         val store = InMemoryTriggerStore(listOf(future, overdue, withoutEnds))
@@ -263,6 +264,157 @@ class TriggerCoordinatorTest {
 
         assertEquals(setOf("a1"), unschedulable)
         assertEquals(setOf("a2"), scheduler.scheduled.keys)
+    }
+
+    // ---- reconcile: catch-up ----
+
+    @Test
+    fun `reconcile catches up an alarm at its exact time`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to now.toEpochMilli()), scheduler.scheduled)
+    }
+
+    @Test
+    fun `reconcile catches up an alarm that passed within the grace window`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val twoMinutesLater = now.plusSeconds(120) // 10:02 local
+
+        val unschedulable = coordinator(store, scheduler, at = twoMinutesLater).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("a1" to twoMinutesLater.toEpochMilli()), scheduler.scheduled)
+        assertEquals(listOf(alarm), store.current())
+    }
+
+    @Test
+    fun `reconcile moves an alarm past the grace window to tomorrow`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val pastGrace = now.plusSeconds(301) // 10:05:01 local
+
+        val unschedulable = coordinator(store, scheduler, at = pastGrace).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(
+            Instant.parse("2026-03-11T13:00:00Z").toEpochMilli(), // mañana 10:00 local
+            scheduler.scheduled["a1"],
+        )
+    }
+
+    @Test
+    fun `reconcile catches up a timer at the exact moment it ends`() = runTest {
+        val timer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("t1" to now.toEpochMilli()), scheduler.scheduled)
+        assertTrue(store.completedFires.isEmpty())
+        assertEquals(listOf(timer), store.current())
+    }
+
+    @Test
+    fun `reconcile catches up a timer that ended within the grace window`() = runTest {
+        val timer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli() - 120_000,
+        )
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertEquals(mapOf("t1" to now.toEpochMilli()), scheduler.scheduled)
+        assertTrue(store.completedFires.isEmpty())
+        assertEquals(listOf(timer), store.current())
+    }
+
+    @Test
+    fun `reconcile completes a timer that ended past the grace window`() = runTest {
+        val timer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli() - 300_001,
+        )
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler()
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertTrue(unschedulable.isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(listOf("t1"), store.completedFires)
+        assertTrue(store.current().isEmpty())
+    }
+
+    @Test
+    fun `reconcile reports a failed alarm catch-up and keeps it enabled`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler(allowed = false)
+        val twoMinutesLater = now.plusSeconds(120)
+
+        val unschedulable = coordinator(store, scheduler, at = twoMinutesLater).reconcile()
+
+        assertEquals(setOf("a1"), unschedulable)
+        assertTrue(scheduler.scheduled.isEmpty())
+        // No pasa a mañana ni se deshabilita: queda persistido y habilitado para reintentar.
+        assertEquals(listOf(alarm), store.current())
+        assertTrue(store.current().single().enabled)
+    }
+
+    @Test
+    fun `reconcile reports a failed timer catch-up and does not complete it`() = runTest {
+        val timer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli() - 120_000,
+        )
+        val store = InMemoryTriggerStore(listOf(timer))
+        val scheduler = RecordingScheduler(allowed = false)
+
+        val unschedulable = coordinator(store, scheduler, at = now).reconcile()
+
+        assertEquals(setOf("t1"), unschedulable)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(store.completedFires.isEmpty())
+        assertEquals(listOf(timer), store.current())
+    }
+
+    @Test
+    fun `apply an alarm that just passed within the grace window still schedules tomorrow`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 10, minute = 0)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val twoMinutesLater = now.plusSeconds(120) // 10:02 local, dentro de la ventana de catch-up
+
+        assertTrue(coordinator(store, scheduler, at = twoMinutesLater).apply(alarm))
+
+        assertEquals(
+            Instant.parse("2026-03-11T13:00:00Z").toEpochMilli(), // mañana 10:00 local
+            scheduler.scheduled["a1"],
+        )
     }
 }
 
