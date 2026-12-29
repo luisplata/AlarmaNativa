@@ -53,7 +53,9 @@ fun App(
         onAddAlarm = viewModel::startNewAlarm,
         onEditAlarm = viewModel::editAlarm,
         onToggleAlarm = viewModel::setAlarmEnabled,
-        onSaveAlarm = viewModel::saveAlarm,
+        onSaveAlarm = { alarmId, hour, minute, label ->
+            viewModel.saveAlarm(alarmId, hour, minute, label)
+        },
         onDeleteAlarm = viewModel::deleteAlarm,
         onCloseEditor = viewModel::closeEditor,
         onSelectTab = viewModel::selectTab,

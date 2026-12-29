@@ -9,6 +9,7 @@ import com.bellseboss.alarma.alarm.TriggerCoordinator
 import com.bellseboss.alarma.alarm.TriggerError
 import com.bellseboss.alarma.alarm.TriggerKind
 import com.bellseboss.alarma.data.TriggerStore
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -54,8 +55,10 @@ class AppViewModelTest {
     private fun coordinatorOf(
         store: TriggerStore,
         scheduler: RecordingScheduler,
+        now: Instant = this.now,
+        zone: ZoneId = buenosAires,
     ): TriggerCoordinator =
-        TriggerCoordinator(store, scheduler, clock = { now }, zone = { buenosAires })
+        TriggerCoordinator(store, scheduler, clock = { now }, zone = { zone })
 
     private fun TestScope.newViewModel(
         store: TriggerStore,
@@ -63,19 +66,30 @@ class AppViewModelTest {
         permissionChecker: PermissionChecker = FakePermissionChecker(),
         onDismissRinging: (String) -> Unit = {},
         onSnoozeRinging: (String) -> Unit = {},
+        clock: () -> Instant = { now },
+        zone: () -> ZoneId = { buenosAires },
     ): AppViewModel {
-        val coordinator = coordinatorOf(store, scheduler)
+        val coordinator = TriggerCoordinator(store, scheduler, clock = clock, zone = zone)
         val viewModel = AppViewModel(
             store,
             coordinator,
             permissionChecker,
             onDismissRinging,
             onSnoozeRinging,
+            clock,
+            zone,
         )
         // Mantiene suscripto uiState (StateFlow con WhileSubscribed) durante todo el test.
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
         return viewModel
     }
+
+    /** Instante local en Buenos Aires (UTC-3, sin horario de verano) para los tests de repetición. */
+    private fun atLocal(year: Int, month: Int, day: Int, hour: Int, minute: Int): Instant =
+        LocalDate.of(year, month, day)
+            .atTime(hour, minute)
+            .atZone(buenosAires)
+            .toInstant()
 
     // ---- estado inicial y navegación ----
 
@@ -221,6 +235,385 @@ class AppViewModelTest {
         assertTrue(scheduler.scheduled.isEmpty())
         assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
         assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+    }
+
+    // ---- repetición ----
+
+    @Test
+    fun `saveAlarm persists new alarm with each repeat type and schedules rule's next occurrence`() =
+        runTest {
+            // Diaria a las 11:00: todavía no pasó (son las 10:00) → hoy 11:00 local.
+            run {
+                val store = InMemoryTriggerStore()
+                val scheduler = RecordingScheduler()
+                val viewModel = newViewModel(store, scheduler)
+
+                viewModel.saveAlarm(null, 11, 0, "Diaria", AlarmRepeat.Daily)
+                advanceUntilIdle()
+
+                val saved = store.current().single()
+                assertEquals(AlarmRepeat.Daily, saved.repeat)
+                assertEquals(
+                    mapOf(saved.id to atLocal(2026, 3, 10, 11, 0).toEpochMilli()),
+                    scheduler.scheduled,
+                )
+                assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+            }
+            // Lunes, miércoles y viernes a las 09:00: hoy es martes 10:00 → miércoles 09:00 local.
+            run {
+                val store = InMemoryTriggerStore()
+                val scheduler = RecordingScheduler()
+                val viewModel = newViewModel(store, scheduler)
+                val weekdays = setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)
+
+                viewModel.saveAlarm(null, 9, 0, "", AlarmRepeat.Weekdays(weekdays))
+                advanceUntilIdle()
+
+                val saved = store.current().single()
+                assertEquals(AlarmRepeat.Weekdays(weekdays), saved.repeat)
+                assertEquals(
+                    mapOf(saved.id to atLocal(2026, 3, 11, 9, 0).toEpochMilli()),
+                    scheduler.scheduled,
+                )
+                assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+            }
+            // Cada 5 días a las 11:00: la hora está adelante → ancla hoy y suena hoy 11:00 local.
+            run {
+                val store = InMemoryTriggerStore()
+                val scheduler = RecordingScheduler()
+                val viewModel = newViewModel(store, scheduler)
+
+                viewModel.saveAlarm(
+                    null,
+                    11,
+                    0,
+                    "",
+                    AlarmRepeat.EveryNDays(5, LocalDate.of(2020, 1, 1)),
+                )
+                advanceUntilIdle()
+
+                val saved = store.current().single()
+                assertEquals(AlarmRepeat.EveryNDays(5, LocalDate.of(2026, 3, 10)), saved.repeat)
+                assertEquals(
+                    mapOf(saved.id to atLocal(2026, 3, 10, 11, 0).toEpochMilli()),
+                    scheduler.scheduled,
+                )
+                assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+            }
+            // Una fecha futura (12/03 a las 07:30) → ese día 07:30 local.
+            run {
+                val store = InMemoryTriggerStore()
+                val scheduler = RecordingScheduler()
+                val viewModel = newViewModel(store, scheduler)
+                val date = LocalDate.of(2026, 3, 12)
+
+                viewModel.saveAlarm(null, 7, 30, "Médico", AlarmRepeat.Date(date))
+                advanceUntilIdle()
+
+                val saved = store.current().single()
+                assertEquals(AlarmRepeat.Date(date), saved.repeat)
+                assertEquals(
+                    mapOf(saved.id to atLocal(2026, 3, 12, 7, 30).toEpochMilli()),
+                    scheduler.scheduled,
+                )
+                assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+            }
+        }
+
+    @Test
+    fun `seven weekdays stored as daily`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.saveAlarm(null, 9, 0, "", AlarmRepeat.Weekdays(AlarmRepeat.ALL_DAYS))
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(AlarmRepeat.Daily, saved.repeat)
+        // Las 09:00 ya pasaron (son las 10:00) → mañana 09:00 local.
+        assertEquals(
+            mapOf(saved.id to atLocal(2026, 3, 11, 9, 0).toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `anchors every n today when ahead`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.saveAlarm(null, 11, 0, "", AlarmRepeat.EveryNDays(3, LocalDate.of(2020, 1, 1)))
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(AlarmRepeat.EveryNDays(3, LocalDate.of(2026, 3, 10)), saved.repeat)
+        assertEquals(
+            mapOf(saved.id to atLocal(2026, 3, 10, 11, 0).toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `anchors tomorrow when passed`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        // Las 07:30 ya pasaron (son las 10:00) → ancla mañana 11/03 y suena mañana 07:30 local.
+        viewModel.saveAlarm(null, 7, 30, "", AlarmRepeat.EveryNDays(4, LocalDate.of(2020, 1, 1)))
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(AlarmRepeat.EveryNDays(4, LocalDate.of(2026, 3, 11)), saved.repeat)
+        assertEquals(
+            mapOf(saved.id to atLocal(2026, 3, 11, 7, 30).toEpochMilli()),
+            scheduler.scheduled,
+        )
+
+        // A las 10:00 en punto la hora no está estrictamente adelante → ancla mañana 11/03.
+        val exactStore = InMemoryTriggerStore()
+        val exactScheduler = RecordingScheduler()
+        val exactViewModel = newViewModel(exactStore, exactScheduler)
+        exactViewModel.saveAlarm(
+            null,
+            10,
+            0,
+            "",
+            AlarmRepeat.EveryNDays(2, LocalDate.of(2020, 1, 1)),
+        )
+        advanceUntilIdle()
+
+        val exactSaved = exactStore.current().single()
+        assertEquals(AlarmRepeat.EveryNDays(2, LocalDate.of(2026, 3, 11)), exactSaved.repeat)
+        assertEquals(
+            mapOf(exactSaved.id to atLocal(2026, 3, 11, 10, 0).toEpochMilli()),
+            exactScheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `re-anchors every n on every edit`() = runTest {
+        val original = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 0,
+            repeat = AlarmRepeat.EveryNDays(4, LocalDate.of(2026, 1, 5)),
+        )
+        val store = InMemoryTriggerStore(listOf(original))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm("a1", 11, 0, "", AlarmRepeat.EveryNDays(4, LocalDate.of(2026, 1, 5)))
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals("a1", saved.id)
+        // El ancla vieja (05/01) se reemplaza por hoy 10/03: las 11:00 están estrictamente adelante.
+        assertEquals(AlarmRepeat.EveryNDays(4, LocalDate.of(2026, 3, 10)), saved.repeat)
+        assertEquals(
+            mapOf("a1" to atLocal(2026, 3, 10, 11, 0).toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `rejects empty weekdays without persisting`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(null, 7, 0, "", AlarmRepeat.Weekdays(emptySet()))
+        advanceUntilIdle()
+
+        assertEquals(TriggerError.NO_REPEAT_DAYS.message, viewModel.uiState.value.editError)
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `rejects interval 1 and 366`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(null, 7, 0, "", AlarmRepeat.EveryNDays(1, LocalDate.of(2026, 3, 10)))
+        advanceUntilIdle()
+        assertEquals(
+            TriggerError.INVALID_INTERVAL_DAYS.message,
+            viewModel.uiState.value.editError,
+        )
+
+        viewModel.saveAlarm(null, 7, 0, "", AlarmRepeat.EveryNDays(366, LocalDate.of(2026, 3, 10)))
+        advanceUntilIdle()
+        assertEquals(
+            TriggerError.INVALID_INTERVAL_DAYS.message,
+            viewModel.uiState.value.editError,
+        )
+
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `rejects date at now and in past`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.startNewAlarm()
+        // Hoy 10/03 a las 10:00 locales es exactamente ahora: no es estrictamente futuro.
+        viewModel.saveAlarm(null, 10, 0, "", AlarmRepeat.Date(LocalDate.of(2026, 3, 10)))
+        advanceUntilIdle()
+        assertEquals(TriggerError.DATE_IN_PAST.message, viewModel.uiState.value.editError)
+
+        // Ayer 09/03 a las 10:00 locales ya pasó.
+        viewModel.saveAlarm(null, 10, 0, "", AlarmRepeat.Date(LocalDate.of(2026, 3, 9)))
+        advanceUntilIdle()
+        assertEquals(TriggerError.DATE_IN_PAST.message, viewModel.uiState.value.editError)
+
+        assertEquals(Screen.EditAlarm(alarmId = null), viewModel.uiState.value.screen)
+        assertTrue(store.current().isEmpty())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `accepts future date`() = runTest {
+        val store = InMemoryTriggerStore()
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+        val date = LocalDate.of(2026, 3, 12)
+
+        viewModel.startNewAlarm()
+        viewModel.saveAlarm(null, 7, 30, "Médico", AlarmRepeat.Date(date))
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertEquals(AlarmRepeat.Date(date), saved.repeat)
+        assertTrue(saved.enabled)
+        assertEquals(
+            mapOf(saved.id to atLocal(2026, 3, 12, 7, 30).toEpochMilli()),
+            scheduler.scheduled,
+        )
+        assertNull(viewModel.uiState.value.editError)
+        assertEquals(Screen.Home(HomeTab.ALARMS), viewModel.uiState.value.screen)
+    }
+
+    @Test
+    fun `editing a snoozed alarm clears snooze and arms next strict occurrence`() = runTest {
+        val original = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = atLocal(2026, 3, 10, 10, 10).toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(original))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.editAlarm("a1")
+        viewModel.saveAlarm("a1", 8, 0, "", AlarmRepeat.Daily)
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertTrue(saved.enabled)
+        assertNull(saved.snoozedUntilEpochMs)
+        // Las 08:00 ya pasaron (son las 10:00): la ocurrencia de hoy queda atendida y suena mañana.
+        assertEquals(atLocal(2026, 3, 10, 8, 0).toEpochMilli(), saved.lastHandledOccurrenceEpochMs)
+        assertEquals(
+            mapOf("a1" to atLocal(2026, 3, 11, 8, 0).toEpochMilli()),
+            scheduler.scheduled,
+        )
+    }
+
+    @Test
+    fun `disabling clears snooze and cancels`() = runTest {
+        val alarm = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            snoozedUntilEpochMs = atLocal(2026, 3, 10, 10, 10).toEpochMilli(),
+        )
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.setAlarmEnabled("a1", false)
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertFalse(saved.enabled)
+        assertNull(saved.snoozedUntilEpochMs)
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+    }
+
+    @Test
+    fun `enabling just-passed daily schedules tomorrow and reconcile within grace does not ring`() =
+        runTest {
+            val at0732 = atLocal(2026, 3, 10, 7, 32)
+            val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30, enabled = false)
+            val store = InMemoryTriggerStore(listOf(alarm))
+            val scheduler = RecordingScheduler()
+            val viewModel = newViewModel(store, scheduler, clock = { at0732 })
+
+            viewModel.setAlarmEnabled("a1", true)
+            advanceUntilIdle()
+
+            val today = atLocal(2026, 3, 10, 7, 30).toEpochMilli()
+            val tomorrow = atLocal(2026, 3, 11, 7, 30).toEpochMilli()
+            assertEquals(mapOf("a1" to tomorrow), scheduler.scheduled)
+            val saved = store.current().single()
+            assertTrue(saved.enabled)
+            assertEquals(today, saved.lastHandledOccurrenceEpochMs)
+
+            // Reconciliación a las 07:34 (dentro de la ventana de gracia): no debe sonar ahora.
+            scheduler.scheduled.clear()
+            val unschedulable = coordinatorOf(
+                store,
+                scheduler,
+                now = atLocal(2026, 3, 10, 7, 34),
+            ).reconcile()
+
+            assertTrue(unschedulable.isEmpty())
+            assertEquals(mapOf("a1" to tomorrow), scheduler.scheduled)
+            val afterReconcile = store.current().single()
+            assertTrue(afterReconcile.enabled)
+            assertEquals(today, afterReconcile.lastHandledOccurrenceEpochMs)
+        }
+
+    @Test
+    fun `enabling expired date leaves disabled and not flagged`() = runTest {
+        val expired = Trigger(
+            id = "a1",
+            kind = TriggerKind.ALARM,
+            hour = 7,
+            minute = 30,
+            enabled = false,
+            repeat = AlarmRepeat.Date(LocalDate.of(2026, 3, 9)),
+        )
+        val store = InMemoryTriggerStore(listOf(expired))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.setAlarmEnabled("a1", true)
+        advanceUntilIdle()
+
+        val saved = store.current().single()
+        assertFalse(saved.enabled)
+        assertEquals(listOf("a1"), scheduler.cancelled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
     }
 
     // ---- validación ----
@@ -1434,7 +1827,19 @@ class AppViewModelTest {
         }
 
         override suspend fun setEnabled(id: String, enabled: Boolean) {
-            state.update { list -> list.map { if (it.id == id) it.copy(enabled = enabled) else it } }
+            state.update { list ->
+                list.map { trigger ->
+                    if (trigger.id == id) {
+                        // Como el store real: deshabilitar limpia el posponer.
+                        trigger.copy(
+                            enabled = enabled,
+                            snoozedUntilEpochMs = if (enabled) trigger.snoozedUntilEpochMs else null,
+                        )
+                    } else {
+                        trigger
+                    }
+                }
+            }
         }
 
         override suspend fun get(id: String): Trigger? {

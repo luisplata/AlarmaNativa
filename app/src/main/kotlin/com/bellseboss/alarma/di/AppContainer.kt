@@ -16,6 +16,8 @@ import com.bellseboss.alarma.data.DataStoreTriggerStore
 import com.bellseboss.alarma.data.TriggerStore
 import com.bellseboss.alarma.data.triggersDataStore
 import com.bellseboss.alarma.ui.AppViewModel
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Grafo de dependencias armado a mano (sin Hilt ni KSP): un store sobre DataStore, un scheduler
@@ -27,11 +29,16 @@ class AppContainer(context: Context) {
 
     private val appContext: Context = context.applicationContext
 
+    /** Reloj y zona compartidos por el coordinador y el ViewModel (reemplazables en tests). */
+    private val clock: () -> Instant = { Instant.now() }
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() }
+
     val triggerStore: TriggerStore = DataStoreTriggerStore(appContext.triggersDataStore)
 
     val alarmScheduler: AlarmScheduler = AndroidAlarmScheduler(appContext)
 
-    val triggerCoordinator: TriggerCoordinator = TriggerCoordinator(triggerStore, alarmScheduler)
+    val triggerCoordinator: TriggerCoordinator =
+        TriggerCoordinator(triggerStore, alarmScheduler, clock = clock, zone = zone)
 
     val alarmNotifications: AlarmNotifications = AlarmNotifications(appContext)
 
@@ -51,6 +58,8 @@ class AppContainer(context: Context) {
                 onSnoozeRinging = { triggerId ->
                     RingingService.requestSnooze(appContext, triggerId)
                 },
+                clock = clock,
+                zone = zone,
             )
         }
     }
