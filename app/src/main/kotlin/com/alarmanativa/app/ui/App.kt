@@ -60,7 +60,7 @@ fun App(
         onStartTimer = viewModel::startTimer,
         onCancelTimer = viewModel::cancelTimer,
         onDismissRinging = viewModel::dismissRinging,
-        onPermissionResult = viewModel::refreshPermissions,
+        onPermissionResult = viewModel::refresh,
         modifier = modifier,
     )
 }

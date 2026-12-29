@@ -42,6 +42,8 @@
 
     <!-- Permisos -->
     <string name="permissions_card_title">Para que la alarma suene completa</string>
+    <string name="permissions_exact_alarm_body">Activá Alarmas y recordatorios para que las alarmas y los temporalizadores se programen a la hora exacta.</string>
+    <string name="permissions_exact_alarm_action">Activar alarmas exactas</string>
     <string name="permissions_notifications_body">Permití las notificaciones para ver la alarma y descartarla desde la pantalla de bloqueo.</string>
     <string name="permissions_notifications_action">Permitir notificaciones</string>
     <string name="permissions_fullscreen_body">Activá la alarma a pantalla completa para que aparezca aunque el teléfono esté bloqueado.</string>

@@ -38,6 +38,13 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    // Relee permisos y, si cambió el de alarmas exactas (o es la primera vez), reconcilia lo
+    // persistido: al volver de los ajustes la tarjeta y los disparos quedan al día.
+    appViewModel.refresh()
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)

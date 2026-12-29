@@ -10,6 +10,7 @@ import com.alarmanativa.app.alarm.TriggerKind
 import com.alarmanativa.app.data.TriggerStore
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -553,7 +554,7 @@ class AppViewModelTest {
     // ---- permisos ----
 
     @Test
-    fun `permissionStatus starts from the checker and refreshPermissions rereads it`() = runTest {
+    fun `permissionStatus starts from the checker and refresh rereads it`() = runTest {
         val checker = FakePermissionChecker(PermissionStatus(notificationsGranted = false))
         val viewModel = newViewModel(
             store = InMemoryTriggerStore(),
@@ -568,7 +569,7 @@ class AppViewModelTest {
         assertTrue(viewModel.uiState.value.permissionStatus.hasMissing)
 
         checker.status = PermissionStatus()
-        viewModel.refreshPermissions()
+        viewModel.refresh()
         advanceUntilIdle()
 
         assertEquals(PermissionStatus(), viewModel.uiState.value.permissionStatus)
@@ -582,6 +583,159 @@ class AppViewModelTest {
 
         assertEquals(PermissionStatus(), viewModel.uiState.value.permissionStatus)
         assertFalse(viewModel.uiState.value.permissionStatus.hasMissing)
+    }
+
+    @Test
+    fun `refresh flags persisted triggers when exact alarm access is missing`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler(allowed = false)
+        val checker = FakePermissionChecker(PermissionStatus(exactAlarmGranted = false))
+        val viewModel = newViewModel(store, scheduler, permissionChecker = checker)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(setOf("a1"), viewModel.uiState.value.unschedulableIds)
+        val permissions = viewModel.uiState.value.permissionStatus
+        assertFalse(permissions.exactAlarmGranted)
+        assertTrue(permissions.hasMissing)
+        // El trigger sigue persistido para reintentar cuando se conceda el permiso.
+        assertEquals(listOf(alarm), store.current())
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `refresh reconciles overdue timers and reschedules and clears flags when access is granted`() =
+        runTest {
+            val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+            val timer = Trigger(
+                id = "t1",
+                kind = TriggerKind.TIMER,
+                durationSeconds = 300,
+                endsAtEpochMs = now.toEpochMilli() + 300_000,
+            )
+            val overdue = Trigger(
+                id = "t2",
+                kind = TriggerKind.TIMER,
+                durationSeconds = 60,
+                endsAtEpochMs = now.toEpochMilli() - 1_000,
+            )
+            val store = InMemoryTriggerStore(listOf(alarm, timer, overdue))
+            val scheduler = RecordingScheduler(allowed = false)
+            val checker = FakePermissionChecker(PermissionStatus(exactAlarmGranted = false))
+            val viewModel = newViewModel(store, scheduler, permissionChecker = checker)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            // Sin permiso: las habilitadas quedan marcadas y el temporalizador vencido se completa.
+            assertEquals(setOf("a1", "t1"), viewModel.uiState.value.unschedulableIds)
+            assertEquals(listOf(alarm, timer), store.current())
+            assertTrue(scheduler.scheduled.isEmpty())
+
+            checker.status = PermissionStatus()
+            scheduler.allowed = true
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            // 07:30 local ya pasó (son las 10:00) → mañana 07:30 en Buenos Aires = 10:30 UTC.
+            assertEquals(
+                mapOf(
+                    "a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli(),
+                    "t1" to now.toEpochMilli() + 300_000,
+                ),
+                scheduler.scheduled,
+            )
+            assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+            assertEquals(PermissionStatus(), viewModel.uiState.value.permissionStatus)
+        }
+
+    @Test
+    fun `refresh without an exact alarm capability change does not reconcile again`() = runTest {
+        val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+        val store = InMemoryTriggerStore(listOf(alarm))
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertEquals(setOf("a1"), scheduler.scheduled.keys)
+
+        scheduler.scheduled.clear()
+        store.upsert(Trigger(id = "a2", kind = TriggerKind.ALARM, hour = 9, minute = 0))
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    @Test
+    fun `refresh while a timer is ringing does not reconcile and retries after the ring ends`() =
+        runTest {
+            val alarm = Trigger(id = "a1", kind = TriggerKind.ALARM, hour = 7, minute = 30)
+            val overdueTimer = Trigger(
+                id = "t1",
+                kind = TriggerKind.TIMER,
+                durationSeconds = 300,
+                endsAtEpochMs = now.toEpochMilli() - 1_000,
+            )
+            val store = InMemoryTriggerStore(listOf(alarm, overdueTimer))
+            val scheduler = RecordingScheduler()
+            val viewModel = newViewModel(store, scheduler)
+            viewModel.ring("t1")
+            advanceUntilIdle()
+            assertEquals("t1", viewModel.uiState.value.ringingId)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            // Mientras suena no se reconcilia: el temporalizador no se completa ni se programa nada.
+            assertEquals(listOf(alarm, overdueTimer), store.current())
+            assertTrue(scheduler.scheduled.isEmpty())
+
+            viewModel.dismissRinging()
+            advanceUntilIdle()
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            // Terminado el timbre, la reconciliación pendiente programa la alarma habilitada.
+            assertEquals(listOf(alarm), store.current())
+            assertEquals(
+                mapOf("a1" to Instant.parse("2026-03-11T10:30:00Z").toEpochMilli()),
+                scheduler.scheduled,
+            )
+            assertTrue(viewModel.uiState.value.unschedulableIds.isEmpty())
+        }
+
+    @Test
+    fun `refresh before the ringing trigger is verified does not reconcile it away`() = runTest {
+        val overdueTimer = Trigger(
+            id = "t1",
+            kind = TriggerKind.TIMER,
+            durationSeconds = 300,
+            endsAtEpochMs = now.toEpochMilli() - 1_000,
+        )
+        val gate = CompletableDeferred<Unit>()
+        val store = InMemoryTriggerStore(listOf(overdueTimer), getGate = gate)
+        val scheduler = RecordingScheduler()
+        val viewModel = newViewModel(store, scheduler)
+
+        // La Activity llama a ring() en onCreate y a refresh() en onResume, antes de que termine
+        // la lectura del trigger: el timbre pedido todavía no se pudo verificar.
+        viewModel.ring("t1")
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(listOf(overdueTimer), store.current())
+        assertTrue(scheduler.scheduled.isEmpty())
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("t1", viewModel.uiState.value.ringingId)
+        assertEquals(listOf(overdueTimer), store.current())
+        assertTrue(scheduler.scheduled.isEmpty())
     }
 
     // ---- temporalizador ----
@@ -872,7 +1026,10 @@ class AppViewModelTest {
         override fun current(): PermissionStatus = status
     }
 
-    private class InMemoryTriggerStore(initial: List<Trigger> = emptyList()) : TriggerStore {
+    private class InMemoryTriggerStore(
+        initial: List<Trigger> = emptyList(),
+        private val getGate: CompletableDeferred<Unit>? = null,
+    ) : TriggerStore {
         private val state = MutableStateFlow(initial)
 
         override val triggers: Flow<List<Trigger>> = state
@@ -896,7 +1053,10 @@ class AppViewModelTest {
             state.update { list -> list.map { if (it.id == id) it.copy(enabled = enabled) else it } }
         }
 
-        override suspend fun get(id: String): Trigger? = state.value.firstOrNull { it.id == id }
+        override suspend fun get(id: String): Trigger? {
+            getGate?.await()
+            return state.value.firstOrNull { it.id == id }
+        }
 
         override suspend fun completeFire(id: String) {
             state.update { list ->
