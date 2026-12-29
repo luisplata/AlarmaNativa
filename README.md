@@ -123,21 +123,55 @@ STORE_PASSWORD="$(openssl rand -hex 24)"; export STORE_PASSWORD KEY_PASSWORD="$S
 
 ## Release
 
-1. Bumpeá `versionCode` (siempre +1) y, si corresponde, `versionName` en `app/build.gradle.kts` (`defaultConfig`). Play exige un `versionCode` monotónico.
-2. Mergeá el bump a `main`.
-3. Dispará el workflow de una de las dos formas:
-   - **Tag**: `git tag v1.0 && git push origin v1.0`. El tag tiene que ser `v<versionName>`; si no coincide, el workflow falla.
-   - **Manual**: Actions, Release AAB, Run workflow sobre `main`. Crea o actualiza el release del tag `v<versionName>`.
-4. `.github/workflows/release.yml` hace todo lo demás:
-   - `test` + `bundleRelease` + `assembleRelease` firmados con los 4 secretos (`KEYSTORE_PATH` apunta a `$RUNNER_TEMP/upload.jks`, que se borra siempre al final). El APK se firma con la misma `signingConfig` de release, así que lleva la misma upload key.
-   - Verifica el AAB (`jarsigner -verify`, `keytool -printcert -jarfile` con `CN=AlarmaNativa Upload`) y su manifiesto con bundletool 1.18.3 (`validate`, `dump manifest`: package `com.bellseboss.alarma`, `versionCode`, `versionName`, y que el tag coincida con `v<versionName>`).
-   - Verifica el APK: firma con `apksigner verify --verbose --print-certs` (tiene que estar `CN=AlarmaNativa Upload`) y manifiesto con `aapt2 dump badging` (mismo package, `versionCode` y `versionName` que el AAB; si no coinciden, falla).
-   - Después de verificar, copia las salidas de Gradle a un directorio de staging con nombres branded: `AlarmaNativa-v<versionName>.aab` y `AlarmaNativa-v<versionName>.apk`.
-   - Sube dos artifacts (retención 30 días): `alarma-nativa-release-aab` y `alarma-nativa-release-apk` (adentro van los archivos branded).
-   - Adjunta ambos al GitHub Release: `AlarmaNativa-v<versionName>.aab` (el que se sube a Play Console) y `AlarmaNativa-v<versionName>.apk` (firmado con la misma upload key, para instalar directo o QA). Idempotente: `release view` + `upload --clobber`, o `release create`.
-5. Descargá el AAB o el APK branded desde Releases (`AlarmaNativa-v<versionName>.aab` / `.apk`), o con `gh run download <run-id> -n alarma-nativa-release-aab` / `-n alarma-nativa-release-apk`.
+La versión no se edita a mano: se calcula desde el último tag al disparar el workflow. `app/build.gradle.kts` lee `-PappVersionName` y `-PappVersionCode`; si no se pasan (build local), usa `1.0.0` / `1000000`.
 
-El release v1.0 sólo trae `AlarmaNativa-v1.0.aab` (el AAB original renombrado); el APK se adjunta a partir del próximo release, que además necesita su bump de `versionCode`.
+### Cómo se calcula
+
+- La base es el tag semver válido más alto del repo: `vX.Y.Z`, o el legacy de dos partes `v1.0`, que se normaliza a `1.0.0`. Los tags que no son `vX.Y.Z` ni `vX.Y` (por ejemplo `v1.0.0-beta` o `foo`) se ignoran.
+- Elegís qué componente subir con el input `bump`: `patch` (por defecto), `minor` o `major`. Los componentes inferiores se resetean a 0 y cada componente va de 0 a 999.
+- Fórmula del `versionCode` (monotónico, como pide Play):
+
+  ```text
+  versionCode = major * 1_000_000 + minor * 1_000 + patch
+  ```
+
+| Base | `bump` | Versión | `versionCode` | Tag |
+|---|---|---|---|---|
+| `v1.0` (legacy → `1.0.0`) | `patch` | `1.0.1` | `1000001` | `v1.0.1` |
+| `v1.0` (legacy → `1.0.0`) | `minor` | `1.1.0` | `1001000` | `v1.1.0` |
+| `v1.0` (legacy → `1.0.0`) | `major` | `2.0.0` | `2000000` | `v2.0.0` |
+| `v1.10.0` | `patch` | `1.10.1` | `1010001` | `v1.10.1` |
+
+La lógica vive en `.github/scripts/next-version.sh` y su autotest en `.github/scripts/next-version.test.sh` (corrélo con `bash .github/scripts/next-version.test.sh`; también corre en `.github/workflows/version-script-ci.yml` y al inicio de cada release). Si no hay ningún tag válido o el bump desborda 999, falla antes de compilar.
+
+### Disparar un release
+
+1. Mergeá a `main` lo que querés publicar.
+2. Actions → **Release AAB** → **Run workflow** sobre `main`, con `bump` en `patch`, `minor` o `major`.
+3. El workflow crea el tag `vX.Y.Z` en el commit construido y publica el GitHub Release con los assets. El tag lo crea `GITHUB_TOKEN`, así que no vuelve a disparar el workflow.
+
+También podés publicar pusheando un tag `vX.Y.Z` hecho a mano (`git tag v1.2.0 && git push origin v1.2.0`): el workflow deriva la versión del tag y publica o actualiza su Release. En ese modo el tag tiene que ser `vX.Y.Z` estricto; uno de dos partes como `v1.2` falla.
+
+Un dispatch falla antes de compilar si el tag `vX.Y.Z` calculado ya existe (local o en `origin`). Si dos dispatches calculan la misma versión, `concurrency` los serializa y el segundo recalcula sobre el tag nuevo.
+
+### Qué hace el workflow
+
+`.github/workflows/release.yml`:
+
+- Corre `next-version.test.sh`, calcula la versión y, en dispatch, verifica que el tag no exista.
+- `test` + `bundleRelease` + `assembleRelease` firmados con los 4 secretos, pasando `-PappVersionName` / `-PappVersionCode` (`KEYSTORE_PATH` apunta a `$RUNNER_TEMP/upload.jks`, que se borra siempre al final). El APK se firma con la misma `signingConfig` de release, así que lleva la misma upload key.
+- Verifica el AAB (`jarsigner -verify`, `keytool -printcert -jarfile` con `CN=AlarmaNativa Upload`) y su manifiesto con bundletool 1.18.3 (`validate`, `dump manifest`: package `com.bellseboss.alarma`, `versionCode`, `versionName`): tienen que coincidir con la versión calculada. En tag push, además, el tag tiene que ser `v<versionName>`.
+- Verifica el APK: firma con `apksigner verify --verbose --print-certs` (tiene que estar `CN=AlarmaNativa Upload`) y manifiesto con `aapt2 dump badging` (mismo package, `versionCode` y `versionName` que el AAB y que los calculados; si no coinciden, falla).
+- Recién después de verificar copia las salidas de Gradle a un directorio de staging con nombres branded: `AlarmaNativa-v<versionName>.aab` y `AlarmaNativa-v<versionName>.apk`.
+- Sube dos artifacts (retención 30 días): `alarma-nativa-release-aab` y `alarma-nativa-release-apk` (adentro van los archivos branded).
+- Crea el tag (solo en dispatch) y el GitHub Release con `AlarmaNativa-v<versionName>.aab` (el que se sube a Play Console) y `AlarmaNativa-v<versionName>.apk` (firmado con la misma upload key, para instalar directo o QA). Si cualquier paso falla, no crea tag ni release.
+
+### Descargar y subir a Play
+
+- Descargá el AAB o el APK branded desde Releases (`AlarmaNativa-v<versionName>.aab` / `.apk`), o con `gh run download <run-id> -n alarma-nativa-release-aab` / `-n alarma-nativa-release-apk`.
+- La subida a Play Console es manual: subí el `.aab` a internal testing, probá desde Play y promové a producción (ver [Pasos manuales en Play Console](#pasos-manuales-en-play-console)). El APK es para instalar directo o QA; no se sube a Play.
+
+El release v1.0 sólo trae `AlarmaNativa-v1.0.aab` (el AAB original renombrado); el primer release con versionado automático (`v1.0.1`) ya adjunta AAB y APK.
 
 ### Verificación local de un AAB o APK descargado
 
