@@ -2,6 +2,7 @@ package com.bellseboss.alarma.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bellseboss.alarma.alarm.AlarmRepeat
 import com.bellseboss.alarma.alarm.DismissOutcome
 import com.bellseboss.alarma.alarm.PermissionChecker
 import com.bellseboss.alarma.alarm.PermissionStatus
@@ -10,6 +11,8 @@ import com.bellseboss.alarma.alarm.Trigger
 import com.bellseboss.alarma.alarm.TriggerCoordinator
 import com.bellseboss.alarma.alarm.TriggerKind
 import com.bellseboss.alarma.data.TriggerStore
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,8 @@ class AppViewModel(
     private val permissionChecker: PermissionChecker,
     private val onDismissRinging: (String) -> Unit,
     private val onSnoozeRinging: (String) -> Unit,
+    private val clock: () -> Instant = { Instant.now() },
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) : ViewModel() {
 
     /**
@@ -161,14 +166,29 @@ class AppViewModel(
     }
 
     /**
-     * Guarda una alarma nueva ([alarmId] nulo) o la edición de una existente.
+     * Guarda una alarma nueva ([alarmId] nulo) o la edición de una existente, con la regla de
+     * repetición [repeat] (por defecto [AlarmRepeat.Daily]).
      *
-     * Si la validación falla no persiste nada y deja el mensaje en [UiState.editError] (la
-     * pantalla queda en el editor). Si es válida, persiste el trigger, lo programa en el sistema
-     * y vuelve al inicio; si el sistema no pudo programarlo, el trigger igual queda guardado y su
-     * id pasa a [UiState.unschedulableIds].
+     * Editar o guardar una alarma limpia su posponer ([Trigger.snoozedUntilEpochMs]). Valida
+     * primero lo estructural ([Trigger.validate]: hora, minuto, etiqueta y repetición) y después
+     * lo que depende del reloj inyectado ([Trigger.validateAlarm]: días de la semana no vacíos,
+     * intervalo 2..365 y fecha estrictamente futura). Si algo falla no persiste nada y deja el
+     * mensaje en [UiState.editError] (la pantalla queda en el editor).
+     *
+     * Si es válida normaliza la repetición (siete días de la semana → [AlarmRepeat.Daily]) y, si
+     * es [AlarmRepeat.EveryNDays], fija su ancla con [AlarmRepeat.anchorFor] (hoy si la hora está
+     * estrictamente adelante, si no mañana; se vuelve a fijar en cada guardado). Luego persiste el
+     * trigger, lo programa en el sistema con [TriggerCoordinator.apply] (próxima ocurrencia
+     * estricta, nunca recupera una recién pasada) y vuelve al inicio; si el sistema no pudo
+     * programarlo, el trigger igual queda guardado y su id pasa a [UiState.unschedulableIds].
      */
-    fun saveAlarm(alarmId: String?, hour: Int, minute: Int, label: String) {
+    fun saveAlarm(
+        alarmId: String?,
+        hour: Int,
+        minute: Int,
+        label: String,
+        repeat: AlarmRepeat = AlarmRepeat.Daily,
+    ) {
         viewModelScope.launch {
             val existing = alarmId?.let { id ->
                 store.get(id)?.takeIf { it.kind == TriggerKind.ALARM }
@@ -180,19 +200,45 @@ class AppViewModel(
                 return@launch
             }
             val candidate = if (existing != null) {
-                existing.copy(hour = hour, minute = minute, label = label.trim())
+                existing.copy(
+                    hour = hour,
+                    minute = minute,
+                    label = label.trim(),
+                    repeat = repeat,
+                    snoozedUntilEpochMs = null,
+                )
             } else {
-                Trigger.newAlarm(hour = hour, minute = minute, label = label)
+                Trigger.newAlarm(hour = hour, minute = minute, label = label, repeat = repeat)
             }
             val validationError = candidate.validate()
             if (validationError != null) {
                 editError.value = validationError.message
                 return@launch
             }
-            store.upsert(candidate)
-            val scheduled = coordinator.apply(candidate)
+            val now = clock()
+            val zoneId = zone()
+            val finalRepeat = when (repeat) {
+                is AlarmRepeat.Weekdays ->
+                    if (repeat.days == AlarmRepeat.ALL_DAYS) AlarmRepeat.Daily else repeat
+
+                is AlarmRepeat.EveryNDays ->
+                    AlarmRepeat.EveryNDays(
+                        days = repeat.days,
+                        anchor = AlarmRepeat.anchorFor(hour, minute, now, zoneId),
+                    )
+
+                else -> repeat.normalized()
+            }
+            val timeError = Trigger.validateAlarm(finalRepeat, hour, minute, now, zoneId)
+            if (timeError != null) {
+                editError.value = timeError.message
+                return@launch
+            }
+            val saved = candidate.copy(repeat = finalRepeat)
+            store.upsert(saved)
+            val scheduled = coordinator.apply(saved)
             unschedulableIds.update { ids ->
-                if (scheduled) ids - candidate.id else ids + candidate.id
+                if (scheduled) ids - saved.id else ids + saved.id
             }
             editError.value = null
             screen.value = Screen.Home()

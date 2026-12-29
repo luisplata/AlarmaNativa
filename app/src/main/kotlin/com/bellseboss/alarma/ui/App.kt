@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bellseboss.alarma.R
+import com.bellseboss.alarma.alarm.AlarmRepeat
 import com.bellseboss.alarma.alarm.Trigger
 import com.bellseboss.alarma.alarm.TriggerKind
 import com.bellseboss.alarma.ui.theme.AlarmaNativaTheme
@@ -76,7 +77,13 @@ fun AppContent(
     onAddAlarm: () -> Unit,
     onEditAlarm: (String) -> Unit,
     onToggleAlarm: (String, Boolean) -> Unit,
-    onSaveAlarm: (alarmId: String?, hour: Int, minute: Int, label: String) -> Unit,
+    onSaveAlarm: (
+        alarmId: String?,
+        hour: Int,
+        minute: Int,
+        label: String,
+        repeat: AlarmRepeat,
+    ) -> Unit,
     onDeleteAlarm: (String) -> Unit,
     onCloseEditor: () -> Unit,
     onSelectTab: (HomeTab) -> Unit,
@@ -147,9 +154,10 @@ fun AppContent(
                                     initialHour = existing?.hour ?: DEFAULT_ALARM_HOUR,
                                     initialMinute = existing?.minute ?: DEFAULT_ALARM_MINUTE,
                                     initialLabel = existing?.label.orEmpty(),
+                                    initialRepeat = existing?.repeat ?: AlarmRepeat.Daily,
                                     error = state.editError,
-                                    onSave = { hour, minute, label ->
-                                        onSaveAlarm(screen.alarmId, hour, minute, label)
+                                    onSave = { hour, minute, label, repeat ->
+                                        onSaveAlarm(screen.alarmId, hour, minute, label, repeat)
                                     },
                                     onBack = onCloseEditor,
                                     onDelete = existing?.let { alarm -> { onDeleteAlarm(alarm.id) } },
@@ -179,7 +187,7 @@ private fun AppPreview() {
         onAddAlarm = {},
         onEditAlarm = {},
         onToggleAlarm = { _, _ -> },
-        onSaveAlarm = { _, _, _, _ -> },
+        onSaveAlarm = { _, _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
         onSelectTab = {},
@@ -210,7 +218,7 @@ private fun AppTimerPreview() {
         onAddAlarm = {},
         onEditAlarm = {},
         onToggleAlarm = { _, _ -> },
-        onSaveAlarm = { _, _, _, _ -> },
+        onSaveAlarm = { _, _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
         onSelectTab = {},
@@ -235,7 +243,7 @@ private fun AppRingingPreview() {
         onAddAlarm = {},
         onEditAlarm = {},
         onToggleAlarm = { _, _ -> },
-        onSaveAlarm = { _, _, _, _ -> },
+        onSaveAlarm = { _, _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
         onSelectTab = {},
@@ -260,7 +268,7 @@ private fun AppRingingTimerPreview() {
         onAddAlarm = {},
         onEditAlarm = {},
         onToggleAlarm = { _, _ -> },
-        onSaveAlarm = { _, _, _, _ -> },
+        onSaveAlarm = { _, _, _, _, _ -> },
         onDeleteAlarm = {},
         onCloseEditor = {},
         onSelectTab = {},

@@ -36,6 +36,18 @@
     <string name="alarm_edit_save">Guardar</string>
     <string name="alarm_edit_delete">Eliminar alarma</string>
     <string name="alarm_edit_back">Volver</string>
+    <!-- Repetición en el editor de alarma -->
+    <string name="alarm_edit_repeat_title">Repetición</string>
+    <string name="alarm_edit_repeat_daily">Todos los días</string>
+    <string name="alarm_edit_repeat_weekdays">Días de la semana</string>
+    <string name="alarm_edit_repeat_every_n">Cada N días</string>
+    <string name="alarm_edit_repeat_date">Una fecha</string>
+    <string name="alarm_edit_every_n_value">Cada %1$d días</string>
+    <string name="alarm_edit_every_n_decrease">Restar un día</string>
+    <string name="alarm_edit_every_n_increase">Sumar un día</string>
+    <string name="alarm_edit_date_pick">Elegir fecha</string>
+    <string name="alarm_edit_date_dialog_confirm">Aceptar</string>
+    <string name="alarm_edit_date_dialog_cancel">Cancelar</string>
 
     <!-- Temporalizador -->
     <string name="timer_default_label">Temporalizador</string>
