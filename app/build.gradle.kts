@@ -3,6 +3,13 @@ plugins {
   alias(libs.plugins.compose.compiler)
 }
 
+// Release signing comes only from environment variables (never from committed files).
+// Without all four, debug/test keep working and release packaging fails with a clear message.
+val signingEnv = listOf("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+    .associateWith { providers.environmentVariable(it).orNull?.takeIf(String::isNotBlank) }
+val missingSigning = signingEnv.filterValues { it == null }.keys
+val hasReleaseSigning = missingSigning.isEmpty()
+
 android {
   namespace = "com.bellseboss.alarma"
   compileSdk = 37
@@ -14,9 +21,23 @@ android {
     versionName = "1.0"
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(signingEnv.getValue("KEYSTORE_PATH")!!)
+        storePassword = signingEnv.getValue("KEYSTORE_PASSWORD")
+        keyAlias = signingEnv.getValue("KEY_ALIAS")
+        keyPassword = signingEnv.getValue("KEY_PASSWORD")
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
@@ -35,6 +56,23 @@ android {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+  }
+}
+
+if (!hasReleaseSigning) {
+  val reason = "Release sin firma: faltan variables de entorno " + missingSigning.joinToString() +
+      " (ver README > Release)."
+  tasks.matching {
+    it.name in setOf(
+        "bundleRelease",
+        "packageReleaseBundle",
+        "signReleaseBundle",
+        "assembleRelease",
+        "packageRelease",
+        "signRelease",
+    )
+  }.configureEach {
+    doFirst { throw GradleException(reason) }
   }
 }
 
