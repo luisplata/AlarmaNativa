@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">AlarmaNativa</string>
-    <string name="placeholder_subtitle">Alarmas y temporalizador, simples y a tiempo.</string>
 
     <!-- Lista de alarmas -->
     <string name="alarms_empty_title">Todavía no tenés alarmas</string>
@@ -9,4 +8,13 @@
     <string name="alarms_default_label">Alarma</string>
     <string name="alarms_edit_action">Editar alarma</string>
     <string name="alarms_toggle_description">Activar o desactivar: %1$s</string>
+
+    <!-- Editor de alarma -->
+    <string name="alarm_edit_title_new">Nueva alarma</string>
+    <string name="alarm_edit_title_edit">Editar alarma</string>
+    <string name="alarm_edit_label_field">Etiqueta (opcional)</string>
+    <string name="alarm_edit_label_placeholder">Ej.: Levantarme</string>
+    <string name="alarm_edit_save">Guardar</string>
+    <string name="alarm_edit_delete">Eliminar alarma</string>
+    <string name="alarm_edit_back">Volver</string>
 </resources>
