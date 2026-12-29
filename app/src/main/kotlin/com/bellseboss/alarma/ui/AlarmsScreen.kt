@@ -36,10 +36,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.bellseboss.alarma.R
+import com.bellseboss.alarma.alarm.AlarmRepeat
 import com.bellseboss.alarma.alarm.PermissionStatus
 import com.bellseboss.alarma.alarm.Trigger
 import com.bellseboss.alarma.alarm.TriggerKind
 import com.bellseboss.alarma.ui.theme.AlarmaNativaTheme
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 
 /** Formatea la hora de una alarma en 24 h: `07:05`. */
@@ -47,12 +51,12 @@ internal fun formatAlarmTime(hour: Int, minute: Int): String =
     String.format(Locale.ROOT, "%02d:%02d", hour, minute)
 
 /**
- * Lista de alarmas: hora y etiqueta de cada una, interruptor para activarla/desactivarla, toque
- * en la fila para editarla y botón para crear una nueva. Tocar una alarma abre el editor; el
- * interruptor sólo la activa o desactiva. Arriba se muestra [PermissionsCard] si falta algún
- * permiso para que la alarma suene completa, y debajo del título las pestañas de inicio
- * ([HomeTabs]) para cambiar al temporalizador. Las alarmas cuyo id está en [unschedulableIds]
- * (el sistema no aceptó programarlas) muestran el aviso de que no van a sonar.
+ * Lista de alarmas: hora y etiqueta de cada una, resumen de repetición y de posponer, interruptor
+ * para activarla/desactivarla, toque en la fila para editarla y botón para crear una nueva. Tocar
+ * una alarma abre el editor; el interruptor sólo la activa o desactiva. Arriba se muestra
+ * [PermissionsCard] si falta algún permiso para que la alarma suene completa, y debajo del título
+ * las pestañas de inicio ([HomeTabs]) para cambiar al temporalizador. Las alarmas cuyo id está en
+ * [unschedulableIds] (el sistema no aceptó programarlas) muestran el aviso de que no van a sonar.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,6 +137,26 @@ fun AlarmsScreen(
     }
 }
 
+/**
+ * Etiquetas de [RepeatSummaryLabels] tomadas de `strings.xml`: resumen diario, intervalo cada N
+ * días, posponer y los siete días abreviados en orden de [DayOfWeek] (lunes a domingo).
+ */
+@Composable
+private fun repeatSummaryLabels(): RepeatSummaryLabels = RepeatSummaryLabels(
+    daily = stringResource(R.string.repeat_summary_daily),
+    everyNDays = stringResource(R.string.repeat_summary_every_n),
+    weekdayShort = listOf(
+        stringResource(R.string.weekday_mon),
+        stringResource(R.string.weekday_mar),
+        stringResource(R.string.weekday_wed),
+        stringResource(R.string.weekday_thu),
+        stringResource(R.string.weekday_fri),
+        stringResource(R.string.weekday_sat),
+        stringResource(R.string.weekday_sun),
+    ),
+    snoozedUntil = stringResource(R.string.repeat_summary_snoozed),
+)
+
 @Composable
 private fun AlarmRow(
     alarm: Trigger,
@@ -146,6 +170,19 @@ private fun AlarmRow(
     val label = alarm.label.ifBlank { defaultLabel }
     val editAction = stringResource(R.string.alarms_edit_action)
     val toggleDescription = stringResource(R.string.alarms_toggle_description, label)
+    val summaryLabels = repeatSummaryLabels()
+    // Los temporalizadores no tienen repetición ni posponer: nunca muestran resumen (la lista de
+    // alarmas sólo recibe alarmas, pero se resguarda igual).
+    val repeatText = if (alarm.kind == TriggerKind.ALARM) {
+        repeatSummary(alarm.repeat, summaryLabels)
+    } else {
+        null
+    }
+    val snoozeText = if (alarm.kind == TriggerKind.ALARM) {
+        snoozeSummary(alarm.snoozedUntilEpochMs, ZoneId.systemDefault(), summaryLabels)
+    } else {
+        null
+    }
 
     Row(
         modifier = modifier
@@ -171,6 +208,21 @@ private fun AlarmRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (repeatText != null) {
+                // El texto visible ya se anuncia en accesibilidad (la fila es un solo botón).
+                Text(
+                    text = repeatText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (snoozeText != null) {
+                Text(
+                    text = snoozeText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             if (unschedulable) {
                 // El trigger sigue guardado y activo, pero el sistema no lo programó: avisar que
                 // no va a sonar (la acción para resolverlo está en la tarjeta de permisos).
@@ -226,7 +278,33 @@ private fun AlarmsScreenPreview() {
         AlarmsScreen(
             alarms = listOf(
                 Trigger(id = "1", kind = TriggerKind.ALARM, hour = 7, minute = 30, label = "Levantarme"),
-                Trigger(id = "2", kind = TriggerKind.ALARM, hour = 9, minute = 0, enabled = false),
+                Trigger(
+                    id = "2",
+                    kind = TriggerKind.ALARM,
+                    hour = 9,
+                    minute = 0,
+                    enabled = false,
+                    repeat = AlarmRepeat.Weekdays(
+                        setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY),
+                    ),
+                ),
+                Trigger(
+                    id = "3",
+                    kind = TriggerKind.ALARM,
+                    hour = 6,
+                    minute = 45,
+                    label = "Gimnasio",
+                    repeat = AlarmRepeat.EveryNDays(days = 5, anchor = LocalDate.of(2026, 1, 1)),
+                    snoozedUntilEpochMs = System.currentTimeMillis() + 600_000L,
+                ),
+                Trigger(
+                    id = "4",
+                    kind = TriggerKind.ALARM,
+                    hour = 11,
+                    minute = 15,
+                    label = "Turno",
+                    repeat = AlarmRepeat.Date(LocalDate.of(2026, 12, 31)),
+                ),
             ),
             permissionStatus = PermissionStatus(),
             unschedulableIds = emptySet(),

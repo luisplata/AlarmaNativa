@@ -15,6 +15,19 @@
     <!-- Aviso en una alarma o temporalizador activo que el sistema no aceptó programar. -->
     <string name="trigger_unschedulable_badge">No sonará: activá Alarmas y recordatorios en Ajustes.</string>
 
+    <!-- Resumen de repetición y posponer en la lista de alarmas -->
+    <string name="repeat_summary_daily">Todos los días</string>
+    <string name="repeat_summary_every_n">Cada %1$d días</string>
+    <string name="repeat_summary_snoozed">Pospuesta hasta %1$s</string>
+    <!-- Días de la semana abreviados, en orden de lunes a domingo -->
+    <string name="weekday_mon">Lun</string>
+    <string name="weekday_mar">Mar</string>
+    <string name="weekday_wed">Mié</string>
+    <string name="weekday_thu">Jue</string>
+    <string name="weekday_fri">Vie</string>
+    <string name="weekday_sat">Sáb</string>
+    <string name="weekday_sun">Dom</string>
+
     <!-- Editor de alarma -->
     <string name="alarm_edit_title_new">Nueva alarma</string>
     <string name="alarm_edit_title_edit">Editar alarma</string>
