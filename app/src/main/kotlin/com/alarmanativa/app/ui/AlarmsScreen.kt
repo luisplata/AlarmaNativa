@@ -51,13 +51,15 @@ internal fun formatAlarmTime(hour: Int, minute: Int): String =
  * en la fila para editarla y botón para crear una nueva. Tocar una alarma abre el editor; el
  * interruptor sólo la activa o desactiva. Arriba se muestra [PermissionsCard] si falta algún
  * permiso para que la alarma suene completa, y debajo del título las pestañas de inicio
- * ([HomeTabs]) para cambiar al temporalizador.
+ * ([HomeTabs]) para cambiar al temporalizador. Las alarmas cuyo id está en [unschedulableIds]
+ * (el sistema no aceptó programarlas) muestran el aviso de que no van a sonar.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmsScreen(
     alarms: List<Trigger>,
     permissionStatus: PermissionStatus,
+    unschedulableIds: Set<String>,
     onPermissionResult: () -> Unit,
     onAddAlarm: () -> Unit,
     onEditAlarm: (String) -> Unit,
@@ -119,6 +121,7 @@ fun AlarmsScreen(
                     items(items = alarms, key = { it.id }) { alarm ->
                         AlarmRow(
                             alarm = alarm,
+                            unschedulable = alarm.id in unschedulableIds,
                             onEdit = { onEditAlarm(alarm.id) },
                             onToggle = { enabled -> onToggleAlarm(alarm.id, enabled) },
                         )
@@ -133,6 +136,7 @@ fun AlarmsScreen(
 @Composable
 private fun AlarmRow(
     alarm: Trigger,
+    unschedulable: Boolean,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -167,6 +171,15 @@ private fun AlarmRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (unschedulable) {
+                // El trigger sigue guardado y activo, pero el sistema no lo programó: avisar que
+                // no va a sonar (la acción para resolverlo está en la tarjeta de permisos).
+                Text(
+                    text = stringResource(R.string.trigger_unschedulable_badge),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         Switch(
             checked = alarm.enabled,
@@ -216,6 +229,7 @@ private fun AlarmsScreenPreview() {
                 Trigger(id = "2", kind = TriggerKind.ALARM, hour = 9, minute = 0, enabled = false),
             ),
             permissionStatus = PermissionStatus(),
+            unschedulableIds = emptySet(),
             onPermissionResult = {},
             onAddAlarm = {},
             onEditAlarm = {},
@@ -232,6 +246,7 @@ private fun AlarmsScreenEmptyPreview() {
         AlarmsScreen(
             alarms = emptyList(),
             permissionStatus = PermissionStatus(),
+            unschedulableIds = emptySet(),
             onPermissionResult = {},
             onAddAlarm = {},
             onEditAlarm = {},
@@ -252,7 +267,9 @@ private fun AlarmsScreenMissingPermissionsPreview() {
             permissionStatus = PermissionStatus(
                 notificationsGranted = false,
                 fullScreenIntentGranted = false,
+                exactAlarmGranted = false,
             ),
+            unschedulableIds = setOf("1"),
             onPermissionResult = {},
             onAddAlarm = {},
             onEditAlarm = {},

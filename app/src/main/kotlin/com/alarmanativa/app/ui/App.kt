@@ -112,6 +112,7 @@ fun AppContent(
                         HomeTab.ALARMS -> AlarmsScreen(
                             alarms = state.triggers.filter { it.kind == TriggerKind.ALARM },
                             permissionStatus = state.permissionStatus,
+                            unschedulableIds = state.unschedulableIds,
                             onPermissionResult = onPermissionResult,
                             onAddAlarm = onAddAlarm,
                             onEditAlarm = onEditAlarm,
@@ -122,6 +123,7 @@ fun AppContent(
                         HomeTab.TIMER -> TimerScreen(
                             activeTimer = state.activeTimer,
                             error = state.editError,
+                            unschedulableIds = state.unschedulableIds,
                             onStartTimer = onStartTimer,
                             onCancelTimer = onCancelTimer,
                             onSelectTab = onSelectTab,

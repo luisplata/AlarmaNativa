@@ -12,6 +12,8 @@
     <string name="alarms_default_label">Alarma</string>
     <string name="alarms_edit_action">Editar alarma</string>
     <string name="alarms_toggle_description">Activar o desactivar: %1$s</string>
+    <!-- Aviso en una alarma o temporalizador activo que el sistema no aceptó programar. -->
+    <string name="trigger_unschedulable_badge">No sonará: activá Alarmas y recordatorios en Ajustes.</string>
 
     <!-- Editor de alarma -->
     <string name="alarm_edit_title_new">Nueva alarma</string>
