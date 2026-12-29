@@ -1,0 +1,104 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ActionLink from '../components/ActionLink.astro';
+import { site } from '../consts/site';
+import { live, PENDING } from '../lib/links';
+import { getReleases } from '../lib/releases';
+
+const releases = await getReleases();
+const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZone: 'UTC' });
+---
+
+<BaseLayout
+  title="Descargas"
+  description="Dónde conseguir AlarmaNativa para Android: versiones publicadas, Google Play y releases de GitHub."
+>
+  <header class="page-head">
+    <h1>Descargas</h1>
+    <p class="lead">
+      AlarmaNativa es una app para Android 8.0 o superior (paquete <span class="mono" translate="no"
+        >{site.androidPackage}</span
+      >).
+    </p>
+  </header>
+
+  <section aria-labelledby="versiones-title">
+    <h2 id="versiones-title">Versiones publicadas</h2>
+    {
+      releases.length === 0 ? (
+        <div class="empty">
+          <p class="empty-title">Todavía no hay una versión publicada.</p>
+          <p>
+            La app está en desarrollo. El código y el historial de compilaciones ya están en{' '}
+            <ActionLink link={site.links.repo} label="GitHub" /> y{' '}
+            <ActionLink link={site.links.actions} label="Actions" />, y podés abrir un{' '}
+            <ActionLink link={site.links.issues} label="issue" /> si querés preguntar algo.
+          </p>
+          <p>
+            Cuando se publique la primera versión, la vas a encontrar acá con su número, su fecha, sus
+            notas y el enlace de descarga.
+          </p>
+        </div>
+      ) : (
+        <ol class="release-list" role="list">
+          {releases.map((release) => (
+            <li class="release" data-release={release.data.version}>
+              <h3>
+                Versión <span translate="no">{release.data.version}</span>
+              </h3>
+              <p class="date">
+                <time datetime={release.data.date.toISOString().slice(0, 10)}>
+                  {dateFormat.format(release.data.date)}
+                </time>
+              </p>
+              <p>{release.data.notes}</p>
+              <p class="status">
+                <ActionLink
+                  link={release.data.apkUrl ? live(release.data.apkUrl) : PENDING}
+                  label={`Descargar APK v${release.data.version}`}
+                  pendingLabel="APK no disponible para esta versión"
+                />
+              </p>
+            </li>
+          ))}
+        </ol>
+      )
+    }
+  </section>
+
+  <section aria-labelledby="canales-title">
+    <h2 id="canales-title">Dónde conseguirla</h2>
+    <ul class="channels" role="list">
+      <li>
+        <ActionLink
+          link={site.links.playStore}
+          label="Disponible en Google Play"
+          pendingLabel="Próximamente en Google Play"
+        />
+      </li>
+      <li>
+        <ActionLink
+          link={site.links.releases}
+          label="Ver releases en GitHub"
+          pendingLabel="Ver releases en GitHub: Próximamente"
+        />
+      </li>
+    </ul>
+  </section>
+</BaseLayout>
+
+<style>
+  .page-head { margin-bottom: var(--space-3); }
+  .lead { margin: 0; color: var(--muted); font-size: 1.125rem; }
+  section + section { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+  .empty-title { margin: 0 0 var(--space-2); font-weight: 650; }
+  .release-list { list-style: none; margin: 0; padding: 0; }
+  .release { padding-block: var(--space-3); border-top: 1px solid var(--line); }
+  .release:first-child { padding-top: 0; border-top: 0; }
+  .release h3 { margin: 0 0 var(--space-1); font-size: 1.25rem; }
+  .date { margin: 0 0 var(--space-2); color: var(--muted); font-family: var(--font-mono); font-size: 0.875rem; }
+  .status { margin: 0; }
+  .channels { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+  .channels :global(.is-pending) { color: var(--signal); }
+  .mono { font-family: var(--font-mono); }
+</style>
